@@ -1,0 +1,22 @@
+# Puts ZapFast's own `Backend` behind the bridge. Its lock file and egui/winit
+# patches come from the application (see `backend-adapter` in validate.sh), so
+# both always build the same dependencies.
+[package]
+name = "zapfast-backend-bridge"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+name = "zapfast_backend_bridge"
+
+[dependencies]
+tokio = { version = "1", default-features = false, features = ["macros", "time"] }
+zapfast = { path = "../../../.." }
+zapfast-bridge = { path = "../rust" }
+
+[dev-dependencies]
+serde_json = "1"
+
+[workspace]

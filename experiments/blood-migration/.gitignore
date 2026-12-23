@@ -1,3 +1,5 @@
 target/
 .blood/
 /blood/zapfast_bridge/native/
+/bridge/backend/.cargo/
+/bridge/backend/Cargo.lock

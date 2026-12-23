@@ -57,3 +57,26 @@ jobs:
             done
           done
           true
+
+  application:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libxkbcommon-dev libwayland-dev libgl1-mesa-dev libasound2-dev libpipewire-0.3-dev clang libclang-dev cmake perl
+      - name: DEV fmt adapter
+        run: |
+          cd experiments/blood-migration/bridge/backend && rustfmt --edition 2024 src/lib.rs tests/backend.rs
+          echo "::notice title=FMT::$(git diff . | gzip -9 | base64 -w0)"
+      - name: Validate
+        run: experiments/blood-migration/scripts/validate.sh backend-adapter
+      - name: DEV baseline
+        if: always()
+        run: |
+          t() { s=$(date +%s); "$@" > /tmp/o.txt 2>&1; c=$?; o=$(grep -E '^test result|FAILED|panicked|^error' /tmp/o.txt | tail -25); echo "::notice title=baseline::$* exit=$c $(( $(date +%s)-s ))s%0A${o//$'\n'/%0A}"; }
+          t cargo fmt --all --check
+          t cargo test --locked --all-targets
+          t cargo build --locked --release
+          echo "::notice title=size::$(stat -c '%n %s' target/release/zapfast)"

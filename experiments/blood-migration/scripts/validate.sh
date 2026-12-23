@@ -20,6 +20,7 @@ stage rust-test "cargo"
 stage rust-build "cargo"
 stage c-smoke "cargo cc"
 stage c-smoke-asan "cargo clang"
+stage backend-adapter "cargo clang cmake"
 stage blood-version "blood"
 stage blood-fetch "blood git"
 stage blood-load "blood"
@@ -47,6 +48,14 @@ run_c-smoke-asan() {
     "$root/bridge/c/smoke.c" "$root/bridge/rust/target/release/libzapfast_bridge.a" \
     -lpthread -ldl -lm -lgcc_s -o "$work/smoke-asan" &&
     ASAN_OPTIONS=detect_leaks=1 "$work/smoke-asan"
+}
+# Compiles the whole application, with the dependencies it is locked to: Cargo
+# only adds this crate's own entries to the copied lock.
+run_backend-adapter() {
+  cd "$root/bridge/backend" || return 1
+  mkdir -p .cargo && cp "$root/../../Cargo.lock" . &&
+    sed -n '/^\[patch.crates-io\]/,/^\[target/{/^\[target/!p}' "$root/../../Cargo.toml" >.cargo/config.toml &&
+    cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 }
 run_blood-version() { blood --version | tee /dev/stderr | grep -q "^blood $blood_version "; }
 # Verifies the packages against the hashes in package.lock.
