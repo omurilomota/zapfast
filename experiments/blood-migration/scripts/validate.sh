@@ -69,7 +69,7 @@ workspace() {
     members+=", \"$path\""
   done < <(sed -n 's/^ *hash: "blake3:\(.*\)"/\1/p; s/^ *path: "\(.*\)"/\1/p' "$root/blood/package.lock" | paste -d' ' - - | sort -k2)
   find "$work/ws/pkg" -name '*_tests.blood' -delete
-  find "$work/ws/pkg" -name package.blood -exec sed -i '/^ *test_deps:/d' {} +
+  find "$work/ws/pkg" -name package.blood -exec sed -i '/^ *test_deps:/d; /name: "tests", marks/d' {} +
   echo "Workspace { members: [$members] }" >"$work/ws/workspace.blood"
   cat "$work/ws/workspace.blood"
   cd "$work/ws"
