@@ -1,0 +1,432 @@
+/// The Blood third of the comparison in `SPEC.md`. The others are `odin/bench`
+/// and `rust`; each prints the lines `scripts/compare.py` reads.
+namespace zapfast_compare
+
+const WARM_UPS: u64 = 3
+const ROUNDS: u64 = 15
+
+const FIRST: [str; 8] = ["Ana", "Bruno", "Célia", "Davi", "Érica", "Flávio", "Graça", "Hugo"]
+const LAST: [str; 8] = ["Almeida", "Barros", "Conceição", "Duarte", "Esteves", "Farias", "Gonçalves", "Íris"]
+const TEXTS: [str; 8] = [
+    "Bom dia! Tudo certo para hoje?", "Vou passar no mercado e comprar CAFÉ.",
+    "Reunião às 10h, sala 3", "Obrigado pela ajuda ontem",
+    "Te ligo depois do almoço", "O café está pronto",
+    "Fotos da viagem à praia", "Relatório enviado, confira por favor"
+]
+const EPOCH: u64 = 1700000000
+
+fn chats(n: u64) -> Vec<zapfast_poc.model.Chat> {
+    let rows: Vec<zapfast_poc.model.Chat> = []
+    for i in 0..n {
+        rows.push(zapfast_poc.model.Chat {
+            id: "chat-$i"
+            name: "${FIRST[i % 8]} ${LAST[i / 8 % 8]} $i"
+            kind: if i % 4 == 0 { .Group } else { .Direct }
+            last_activity: (EPOCH + i * 7919 % n / 2).to_i64()
+            unread: (i % 3).to_u32()
+            favorite: i % 7 == 0
+            preview: "${TEXTS[i % 8]} #$i"
+        })
+    }
+    rows
+}
+
+fn messages(prefix: str, from: u64, to: u64, chats: u64, delivery: zapfast_poc.model.Delivery, suffix: str) -> Vec<zapfast_poc.model.Message> {
+    let rows: Vec<zapfast_poc.model.Message> = []
+    for i in from..to {
+        rows.push(zapfast_poc.model.Message {
+            id: "$prefix-$i"
+            chat: "chat-${i % chats}"
+            from_me: i % 2 == 1
+            sender: if i % 2 == 1 { "You".clone() } else { FIRST[i % 8].clone() }
+            text: "${TEXTS[i / 2 % 8]} Mensagem $i$suffix"
+            timestamp: (EPOCH + i).to_i64()
+            delivery
+        })
+    }
+    rows
+}
+
+fn sum_chats(start: u64, rows: Vec<zapfast_poc.model.Chat>) -> u64 {
+    let sum = start
+    for c in rows {
+        let kind: u64 = match c.kind { .Direct => 0, .Group => 1, .Channel => 2 }
+        let favorite: u64 = if c.favorite { 1 } else { 0 }
+        sum = std.hash.fnv1a_from(sum, c.id)
+        sum = std.hash.fnv1a_from(sum, c.name)
+        sum = std.hash.fnv1a_from(sum, c.preview)
+        sum = std.hash.fnv1a_from(sum, "$kind,${c.last_activity},${c.unread},$favorite,")
+    }
+    sum
+}
+
+fn sum_messages(start: u64, rows: Vec<zapfast_poc.model.Message>) -> u64 {
+    let sum = start
+    for m in rows { sum = sum_message(sum, m) }
+    sum
+}
+
+fn sum_message(start: u64, m: zapfast_poc.model.Message) -> u64 {
+    let delivery: u64 = match m.delivery { .Sending => 0, .Sent => 1, .Delivered => 2, .Read => 3, .Failed => 4 }
+    let from_me: u64 = if m.from_me { 1 } else { 0 }
+    let sum = std.hash.fnv1a_from(start, m.id)
+    sum = std.hash.fnv1a_from(sum, m.chat)
+    sum = std.hash.fnv1a_from(sum, m.sender)
+    sum = std.hash.fnv1a_from(sum, m.text)
+    std.hash.fnv1a_from(sum, "$from_me,${m.timestamp},$delivery,")
+}
+
+fn sum_store(s: zapfast_poc.model.Store) -> u64 {
+    sum_messages(sum_chats(std.hash.FNV_BASIS, s.chats), s.messages)
+}
+
+fn sum_rows(rows: Vec<u64>) -> u64 {
+    let sum = std.hash.FNV_BASIS
+    for row in rows { sum = std.hash.fnv1a_from(sum, "$row,") }
+    sum
+}
+
+/// The rounds of one case, each the time of `inner` runs together.
+struct Case {
+    name: str
+    inner: u64
+    runs: u64 = 0
+    total: u64 = 0
+    sum: u64 = 0
+    rounds: str = ""
+}
+
+/// Whether the case needs another run.
+fn Case.more(c: Case) -> bool { c.runs < (WARM_UPS + ROUNDS) * c.inner }
+
+fn Case.add(mut c: Case, took: u64, sum: u64) {
+    c.runs += 1
+    c.total += took
+    c.sum = sum
+    if c.runs % c.inner != 0 { return }
+    if c.runs > WARM_UPS * c.inner {
+        c.rounds = if c.rounds.is_empty() { "${c.total}" } else { "${c.rounds},${c.total}" }
+    }
+    c.total = 0
+}
+
+fn Case.print(c: Case) needs { std.sys.Stdio } { say("case\t${c.name}\t${c.inner}\t${c.sum}\t${c.rounds}\n") }
+
+fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(line) ?? () }
+
+/// Percentiles of single operations.
+fn latency(name: str, move took: Vec<u64>) needs { std.sys.Stdio } {
+    took.sort()
+    let n = took.len()
+    let p50 = took[(n * 50 + 99) / 100 - 1]
+    let p95 = took[(n * 95 + 99) / 100 - 1]
+    let p99 = took[(n * 99 + 99) / 100 - 1]
+    say("latency\t$name\t$n\t$p50\t$p95\t$p99\t${took[n - 1]}\n")
+}
+
+fn listing(name: str, inner: u64, store: zapfast_poc.model.Store, filter: zapfast_poc.model.ChatFilter, query: str) needs { std.sys.Stdio } {
+    let c = Case { name: name.clone(), inner }
+    while c.more() {
+        let from = std.perf.now_ns()
+        let rows = store.visible_chats(filter, query)
+        let took = std.perf.now_ns() - from
+        c.add(took, sum_rows(rows))
+    }
+    c.print()
+}
+
+fn held(n: u64) -> zapfast_poc.model.Store {
+    zapfast_poc.model.Store { chats: chats(100), messages: messages("msg", 0, n, 100, .Sent, "") }
+}
+
+/// Puts new messages, or edited ones that take the place of the first.
+fn putting(name: str, inner: u64, n: u64, edited: bool) needs { std.sys.Stdio } {
+    let c = Case { name: name.clone(), inner }
+    while c.more() {
+        let store = held(if edited && n > 1000 { n } else { 1000 })
+        let rows = if edited { messages("msg", 0, n, 100, .Read, " (editada)") } else { messages("msg", 1000, 1000 + n, 100, .Sent, "") }
+        let from = std.perf.now_ns()
+        for m in move rows { store.put_message(.None, move m) }
+        let took = std.perf.now_ns() - from
+        c.add(took, sum_store(store))
+    }
+    c.print()
+}
+
+fn histories(name: str, inner: u64, n: u64) needs { std.sys.Stdio } {
+    let c = Case { name: name.clone(), inner }
+    while c.more() {
+        let store = held(1000)
+        store.messages.append_move(messages("hist", 0, n, 1, .Sent, ""))
+        let fresh = messages("hist", 0, n, 1, .Read, "")
+        let from = std.perf.now_ns()
+        store.put_history("chat-0", move fresh)
+        let took = std.perf.now_ns() - from
+        c.add(took, sum_store(store))
+    }
+    c.print()
+}
+
+fn logic() needs { std.sys.Stdio } {
+    let sizes: Vec<(u64, u64)> = [(5, 2000), (1000, 50), (10000, 5), (100000, 1)]
+    for size in sizes {
+        let (n, inner) = size
+        let store = zapfast_poc.model.Store { chats: chats(n) }
+        listing("filter_sort_$n", inner, store, .Unread, "")
+        if n >= 1000 { listing("search_$n", if inner >= 5 { inner / 5 } else { 1 }, store, .All, "CAFÉ") }
+    }
+    let puts: Vec<(u64, u64)> = [(1, 100), (100, 20), (10000, 1)]
+    for size in puts {
+        let (n, inner) = size
+        putting("insert_$n", inner, n, false)
+        putting("update_$n", inner, n, true)
+    }
+    let pages: Vec<(u64, u64)> = [(100, 20), (1000, 5), (10000, 1)]
+    for size in pages {
+        let (n, inner) = size
+        histories("history_$n", inner, n)
+    }
+}
+
+fn wrapped(move event: zapfast_poc.protocol.Event) -> zapfast_poc.protocol.EventEnvelope {
+    zapfast_poc.protocol.EventEnvelope { v: 1, command_id: .None, event: move event }
+}
+
+fn encoded(name: str, inner: u64, envelope: zapfast_poc.protocol.EventEnvelope) needs { std.sys.Stdio } {
+    let c = Case { name: name.clone(), inner }
+    while c.more() {
+        let from = std.perf.now_ns()
+        let json = std.json.encode(envelope)
+        let took = std.perf.now_ns() - from
+        c.add(took, std.hash.fnv1a(json))
+    }
+    c.print()
+}
+
+fn decoded(name: str, inner: u64, json: str) needs { std.sys.Stdio } fails { zapfast_poc.protocol.DecodeError } {
+    let c = Case { name: name.clone(), inner }
+    while c.more() {
+        let from = std.perf.now_ns()
+        let envelope = zapfast_poc.protocol.decode_event(json)?
+        let took = std.perf.now_ns() - from
+        let sum = match envelope.event {
+            .Snapshot { chats } => sum_chats(std.hash.FNV_BASIS, chats)
+            .Messages { messages, .. } => sum_messages(std.hash.FNV_BASIS, messages)
+            .MessageUpdated { message, .. } => sum_message(std.hash.FNV_BASIS, message)
+            _ => 0
+        }
+        c.add(took, sum)
+    }
+    c.print()
+}
+
+fn encoding() needs { std.sys.Stdio } fails { zapfast_poc.protocol.DecodeError } {
+    let c = Case { name: "json_encode_command", inner: 2000 }
+    while c.more() {
+        let from = std.perf.now_ns()
+        let json = zapfast_poc.protocol.encode_command(7, .SendText { chat: "chat-1", text: "Olá! \"Café\" às 10h?", client_id: "local-7" })
+        let took = std.perf.now_ns() - from
+        c.add(took, std.hash.fnv1a(json))
+    }
+    c.print()
+
+    let one = messages("msg", 1, 2, 100, .Delivered, "")
+    for m in move one {
+        let small = std.json.encode(wrapped(.MessageUpdated { client_id: .None, message: move m }))
+        decoded("json_decode_message", 2000, small)?
+    }
+    let list = wrapped(.Snapshot { chats: chats(1000) })
+    encoded("json_encode_chats_1000", 20, list)
+    decoded("json_decode_chats_1000", 20, std.json.encode(list))?
+    let page = wrapped(.Messages { chat: "chat-0", messages: messages("msg", 0, 10000, 1, .Read, "") })
+    encoded("json_encode_messages_10000", 2, page)
+    decoded("json_decode_messages_10000", 2, std.json.encode(page))?
+}
+
+/// Spins until the next event is here.
+fn next_event(b: zapfast_bridge.Bridge) -> zapfast_poc.protocol.EventEnvelope needs { zapfast_bridge.Zfb } fails { zapfast_bridge.BridgeError } {
+    while true {
+        match b.poll()? {
+            .Event(envelope) => { return envelope }
+            .Empty => {}
+            .Closed => fail zapfast_bridge.BridgeError { status: zapfast_bridge.ERR_CLOSED }
+        }
+    }
+    fail zapfast_bridge.BridgeError { status: zapfast_bridge.ERR_CLOSED }
+}
+
+/// Sends one command; false when the queue is full.
+fn accepted(b: zapfast_bridge.Bridge, id: u64, move command: zapfast_poc.protocol.Command) -> bool needs { zapfast_bridge.Zfb } fails { zapfast_bridge.BridgeError } {
+    try { b.send(id, move command)?; true } catch {
+        zapfast_bridge.BridgeError { status } => {
+            if status != zapfast_bridge.ERR_BUSY { fail zapfast_bridge.BridgeError { status } }
+            false
+        }
+    }
+}
+
+/// `Bridge.poll` in pieces, each timed.
+fn round_trips(size: u64, each: u64) needs { zapfast_bridge.Zfb, std.sys.Stdio } fails { zapfast_bridge.BridgeError, zapfast_poc.protocol.DecodeError } {
+    let b = zapfast_bridge.open("{\"v\":1,\"extra_chats\":${size - 5}}")?
+    let _ = next_event(b)?
+    let _ = next_event(b)?
+    let whole: Vec<u64> = []
+    let sending: Vec<u64> = []
+    let waiting: Vec<u64> = []
+    let copying: Vec<u64> = []
+    let decoding: Vec<u64> = []
+    for n in 0..(WARM_UPS + ROUNDS) * each {
+        let from = std.perf.now_ns()
+        b.send(n + 1, .Refresh)?
+        let sent = std.perf.now_ns()
+        let buffer: u64 = 0
+        let len: u64 = 0
+        while true {
+            let status = zapfast_bridge.Zfb.poll_event(b.id, mut buffer, mut len)
+            if status == 0 { break }
+            if status != 1 { fail zapfast_bridge.BridgeError { status } }
+        }
+        let answered = std.perf.now_ns()
+        let bytes = std.bytes.Bytes.zeroed(len)
+        let dst: [u8] = bytes.slice_mut(0u64, len)
+        zapfast_bridge.check(zapfast_bridge.Zfb.buffer_copy(buffer, mut dst))?
+        let _ = zapfast_bridge.Zfb.buffer_free(buffer)
+        let copied = std.perf.now_ns()
+        let envelope = zapfast_poc.protocol.decode_event(bytes.view_of())?
+        let done = std.perf.now_ns()
+        assert envelope.command_id == .Some(n + 1)
+        let count: u64 = match envelope.event { .Snapshot { chats } => chats.len(), _ => 0 }
+        assert count == size
+        if n < WARM_UPS * each { continue }
+        whole.push(done - from)
+        sending.push(sent - from)
+        waiting.push(answered - sent)
+        copying.push(copied - answered)
+        decoding.push(done - copied)
+    }
+    b.close()?
+    latency("rt_$size", move whole)
+    latency("rt_${size}_send", move sending)
+    latency("rt_${size}_wait", move waiting)
+    latency("rt_${size}_copy", move copying)
+    latency("rt_${size}_decode", move decoding)
+}
+
+fn flood() needs { zapfast_bridge.Zfb, std.sys.Stdio } fails { zapfast_bridge.BridgeError } {
+    let c = Case { name: "flood", inner: 1 }
+    while c.more() {
+        let b = zapfast_bridge.open("")?
+        let taken: u64 = 0
+        let last = std.perf.now_ns()
+        while std.perf.now_ns() - last < 100000000 {
+            if accepted(b, taken + 1, .Refresh)? {
+                taken += 1
+                last = std.perf.now_ns()
+            }
+        }
+        let from = std.perf.now_ns()
+        let next: u64 = 1
+        while next <= taken {
+            let envelope = next_event(b)?
+            if envelope.command_id is .Some(id) {
+                // An answer is missing or out of order.
+                assert id == next
+                next += 1
+            }
+        }
+        let took = std.perf.now_ns() - from
+        b.close()?
+        c.add(took, taken)
+    }
+    c.print()
+}
+
+fn burst() needs { zapfast_bridge.Zfb, std.sys.Stdio } fails { zapfast_bridge.BridgeError } {
+    let c = Case { name: "burst_1000", inner: 1 }
+    while c.more() {
+        let b = zapfast_bridge.open("{\"v\":1,\"delivery_delay_ms\":0}")?
+        let s = zapfast_poc.State { link: .Connecting }
+        while s.store.chats.is_empty() { zapfast_poc.apply(mut s, next_event(b)?) }
+        let from = std.perf.now_ns()
+        let sent: u64 = 0
+        let delivered: u64 = 0
+        while delivered < 1000 {
+            while sent < 1000 {
+                let text = "${TEXTS[sent % 8]} $sent"
+                if !accepted(b, sent + 1, .SendText { chat: "demo-bob", text: move text, client_id: "none" })? { break }
+                sent += 1
+            }
+            while true {
+                match b.poll()? {
+                    .Event(envelope) => {
+                        if envelope.event is .MessageUpdated { message, .. } {
+                            if message.delivery is .Delivered { delivered += 1 }
+                        }
+                        zapfast_poc.apply(mut s, move envelope)
+                    }
+                    .Empty => { break }
+                    .Closed => fail zapfast_bridge.BridgeError { status: zapfast_bridge.ERR_CLOSED }
+                }
+            }
+        }
+        let took = std.perf.now_ns() - from
+        b.close()?
+        c.add(took, sum_store(s.store))
+    }
+    c.print()
+}
+
+fn ffi() needs { zapfast_bridge.Zfb, std.sys.Stdio } fails { zapfast_bridge.BridgeError, zapfast_poc.protocol.DecodeError } {
+    let c = Case { name: "null_call", inner: 1 }
+    while c.more() {
+        let sum: u64 = 0
+        let from = std.perf.now_ns()
+        for _ in 0..1000000u64 { sum += zapfast_bridge.Zfb.abi_version().to_u64() }
+        let took = std.perf.now_ns() - from
+        c.add(took, sum)
+    }
+    c.print()
+    round_trips(5, 500)?
+    round_trips(1000, 30)?
+    flood()?
+    burst()?
+}
+
+/// Layout and the list of what to draw, without a window.
+fn frames() needs { std.sys.Stdio } {
+    let store = zapfast_poc.model.Store { chats: chats(1000), messages: messages("hist", 0, 20, 1, .Read, "") }
+    let s = zapfast_poc.State { link: .Ready, store: move store, selected: .Some("chat-0") }
+    let w = ui.Scene.open<zapfast_poc.Msg>(4096u64, 980.0, 620.0)
+    let sh = ui.FakeShell {}
+    let drawn: Vec<u64> = []
+    for n in 0..(WARM_UPS + ROUNDS) * 20 {
+        w.invalidate()
+        let from = std.perf.now_ns()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, zapfast_poc.draw)
+        let took = std.perf.now_ns() - from
+        if n >= WARM_UPS * 20 { drawn.push(took) }
+    }
+    latency("frame_1000", move drawn)
+}
+
+fn run() needs { zapfast_bridge.Zfb, std.sys.Stdio } fails { zapfast_bridge.BridgeError, zapfast_poc.protocol.DecodeError } {
+    let before = std.perf.rss_bytes() ?? 0
+    let many = chats(100000)
+    let after = std.perf.rss_bytes() ?? 0
+    assert many.len() == 100000
+    say("value\tmemory_100000_chats\t${after - before}\n")
+    logic()
+    encoding()?
+    ffi()?
+    frames()
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { zapfast_bridge.Zfb } {
+        try { run()?; 0 } catch {
+            zapfast_bridge.BridgeError { status } => { say("the bridge refused: $status\n"); 1 }
+            zapfast_poc.protocol.DecodeError.Malformed => 1
+            zapfast_poc.protocol.DecodeError.OtherVersion => 1
+        }
+    }
+}
