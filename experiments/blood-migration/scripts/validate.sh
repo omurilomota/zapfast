@@ -114,7 +114,7 @@ use_window() { # name command...
   trap 'kill $app $display 2>/dev/null; trap - RETURN' RETURN
   export DISPLAY=:97
   unset WAYLAND_DISPLAY
-  sleep 1
+  for _ in $(seq 100); do [[ -S /tmp/.X11-unix/X97 ]] && break; sleep 0.1; done
   "$@" >"$shots/app.log" 2>&1 &
   app=$!
   for _ in $(seq 100); do

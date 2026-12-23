@@ -19,7 +19,7 @@ display=$!
 trap 'kill $display 2>/dev/null' EXIT
 export DISPLAY=:98
 unset WAYLAND_DISPLAY
-sleep 1
+for _ in $(seq 100); do [[ -S /tmp/.X11-unix/X98 ]] && break; sleep 0.1; done
 
 # Times any thread of a process went to sleep.
 sleeps() { cat /proc/"$1"/task/*/status | awk '/^voluntary_ctxt_switches/ {n += $2} END {print n}'; }
