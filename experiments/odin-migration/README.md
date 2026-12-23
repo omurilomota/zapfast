@@ -6,8 +6,9 @@ alterado, e a PoC em Blood está congelada.
 
 ## Resposta
 
-**Continuar em Rust e encerrar a tentativa de migração.** Pelos critérios da
-especificação, nem Blood nem Odin é candidata, e o veredito foi o mesmo em seis
+**Continuar em Rust e encerrar a tentativa de migração**, como ficou
+[decidido](../README.md). Pelos critérios da
+especificação, nem Blood nem Odin é candidata, e o veredito foi o mesmo em sete
 execuções no CI, em três tipos de máquina, dois Intel e um AMD. Falta repetir em
 um PC de verdade: ver [Rodar](#rodar).
 
@@ -18,9 +19,9 @@ um PC de verdade: ver [Rodar](#rodar).
 | Ganhos que poupam 1 ms por ação | 1 | 0 | 0 a 1 |
 | Memória, 100 mil conversas ÷ Rust | até 1,2 | 0,65 a 0,66 | 1,11 a 1,12 |
 
-O ganho de 1 ms do Odin apareceu em uma das seis, a mais lenta: 1,2 ms no
+O ganho de 1 ms do Odin apareceu em uma das sete, a mais lenta: 1,2 ms no
 histórico de 1000 mensagens. É a busca linear pelo id, que um índice eliminaria
-nas três linguagens.
+nas três linguagens; o ZapFast já usa um ao juntar páginas de mensagens.
 
 **O gargalo é a serialização, não a linguagem nem a chamada C.** A chamada custa
 cerca de 1 ns. Das voltas com 1000 conversas (878 µs em Rust), 626 µs são

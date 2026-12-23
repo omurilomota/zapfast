@@ -84,7 +84,8 @@ conta de verdade.
    Windows.
 10. **Vale migrar agora?** Não. É tecnicamente viável, mas o Blood é
     pré-alfa, sem compatibilidade entre versões, e o ganho medido não paga
-    reescrever a interface. Vale manter o experimento e reavaliar.
+    reescrever a interface. A comparação com Odin confirmou, e o ZapFast
+    [fica em Rust](../README.md).
 
 ## Limites do Blood 0.0.19 encontrados
 
@@ -105,8 +106,7 @@ conta de verdade.
 
 ## Próximo passo
 
-A [comparação com Rust e Odin](../odin-migration/README.md) recomenda encerrar a
-migração. Só se ela for retomada:
+Nenhum: a [migração foi encerrada](../README.md). Só se ela for retomada:
 
 Exercitar um envio aceito pelo `Backend` real, contra um servidor de teste local
 ou, com autorização explícita, uma conta descartável. É o único trecho do fluxo
