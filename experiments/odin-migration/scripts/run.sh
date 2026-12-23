@@ -168,6 +168,7 @@ measure_window() { # name
     launch "$log" "$bin/$name-window" '{"v":1,"extra_chats":20000}'
   fi
   sleep 8
+  import -window "$shown" "$out/shots/$name-loaded.png"
   printf 'value\tpss_bytes_20000_chats\t%s\n' "$(pss "$app")" >>"$results/window-$name.tsv"
   kill "$app" && wait "$app" 2>/dev/null || true
 }
@@ -208,6 +209,7 @@ run_window() {
     for _ in $(seq 100); do [[ -S /tmp/.X11-unix/X98 ]] && break; sleep 0.1; done
   fi
   unset WAYLAND_DISPLAY
+  mkdir -p "$out/shots"
   use_window odin 150 165 600 598 940 18
   measure_window rust
   measure_window blood

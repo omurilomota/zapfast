@@ -201,6 +201,11 @@ the_script_that_uses_the_window_aims_right :: proc(t: ^testing.T) {
 	mu.input_text(scene.ctx, "hi")
 	draw(scene)
 	testing.expect_value(t, text_of(&scene.s.draft), "hi")
-	press(scene, 940, 18)
+	// Shorter than a frame: down and up arrive together.
+	mu.input_mouse_move(scene.ctx, 940, 18)
+	draw(scene)
+	mu.input_mouse_down(scene.ctx, 940, 18, .LEFT)
+	mu.input_mouse_up(scene.ctx, 940, 18, .LEFT)
+	draw(scene)
 	testing.expect(t, scene.s.quit)
 }

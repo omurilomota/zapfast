@@ -27,11 +27,30 @@ when ODIN_OS == .Windows {
 	foreign import glfw "vendor:raylib/macos/libraylib.a"
 }
 
-// raylib can sleep until there is input, but has no call that ends the sleep
-// for anything else. The GLFW inside it has, and allows it from any thread.
+// Two things raylib lacks and the GLFW inside it has: ending the sleep until
+// there is input, from any thread, and hearing every click. raylib only tells
+// what changed from frame to frame, so a click shorter than one would be lost.
+Mouse_Callback :: #type proc "c" (window: rawptr, button, action, mods: i32)
 @(default_calling_convention = "c")
 foreign glfw {
 	glfwPostEmptyEvent :: proc() ---
+	glfwGetCurrentContext :: proc() -> rawptr ---
+	glfwSetMouseButtonCallback :: proc(window: rawptr, callback: Mouse_Callback) -> Mouse_Callback ---
+}
+
+// The left button going down and up since the last frame.
+Clicks :: struct {
+	raylib: Mouse_Callback,
+	down:   [16]bool,
+	count:  int,
+}
+clicks: Clicks
+
+on_mouse_button :: proc "c" (window: rawptr, button, action, mods: i32) {
+	if clicks.raylib != nil {clicks.raylib(window, button, action, mods)}
+	if button != 0 || clicks.count == len(clicks.down) {return}
+	clicks.down[clicks.count] = action == 1
+	clicks.count += 1
 }
 
 FONT_SIZE :: 16
@@ -66,6 +85,7 @@ show :: proc(worker: u64) -> int {
 	rl.InitWindow(980, 620, "ZapFast × Odin")
 	if !rl.IsWindowReady() {return 2}
 	defer rl.CloseWindow()
+	clicks.raylib = glfwSetMouseButtonCallback(glfwGetCurrentContext(), on_mouse_button)
 	rl.SetExitKey(.KEY_NULL)
 	rl.SetWindowMinSize(700, 400)
 	load_text()
@@ -134,14 +154,11 @@ feed :: proc(ctx: ^mu.Context) -> (any: bool) {
 	x, y := i32(at.x), i32(at.y)
 	any = ctx.mouse_pos != {x, y} || rl.IsWindowResized()
 	mu.input_mouse_move(ctx, x, y)
-	if rl.IsMouseButtonPressed(.LEFT) {
-		mu.input_mouse_down(ctx, x, y, .LEFT)
+	for down in clicks.down[:clicks.count] {
+		if down {mu.input_mouse_down(ctx, x, y, .LEFT)} else {mu.input_mouse_up(ctx, x, y, .LEFT)}
 		any = true
 	}
-	if rl.IsMouseButtonReleased(.LEFT) {
-		mu.input_mouse_up(ctx, x, y, .LEFT)
-		any = true
-	}
+	clicks.count = 0
 	if wheel := rl.GetMouseWheelMove(); wheel != 0 {
 		mu.input_scroll(ctx, 0, i32(wheel * -60))
 		any = true
