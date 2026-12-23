@@ -43,7 +43,7 @@ pub struct Bridge { pub id: u64 }
 
 pub enum Polled { Event(zapfast_poc.protocol.EventEnvelope), Empty, Closed }
 
-/// Starts a worker. `config` is JSON, or empty for the defaults.
+/// Starts a synthetic worker. `config` is JSON, or empty for the defaults.
 pub fn open(config: str) -> Bridge needs { Zfb } fails { BridgeError } {
     if Zfb.abi_version() != zapfast_poc.protocol.VERSION { fail BridgeError { status: ERR_PROTOCOL } }
     let id: u64 = 0
@@ -84,7 +84,7 @@ pub fn Bridge.poll(b: Bridge) -> Polled needs { Zfb } fails { BridgeError } {
     .Event(move envelope)
 }
 
-fn check(status: i32) fails { BridgeError } {
+pub fn check(status: i32) fails { BridgeError } {
     if status != OK { fail BridgeError { status } }
 }
 

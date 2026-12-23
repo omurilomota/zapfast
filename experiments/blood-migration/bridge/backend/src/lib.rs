@@ -1,70 +1,104 @@
 //! ZapFast's real [`Backend`] behind the experiment's C ABI. Reading chats and
-//! sending text only: whatever the protocol has no message for is dropped here.
-//!
-//! The backend never names the command an event answers, so this module pairs
-//! them itself: a page with the chat that asked for one, a new message with
-//! the oldest unanswered send of the same text.
+//! sending text only: whatever the protocol has no message for is dropped.
 
+mod adapter;
+mod rehearsal;
+
+use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use zapfast::backend::{Backend, Command as AppCommand, Event as AppEvent, Unsent};
-use zapfast::model;
-use zapfast_bridge::protocol::{
-    Chat, ChatKind, Command, CommandEnvelope, Delivery, ErrorCode, Event, MAX_TEXT_BYTES, Message,
-};
-use zapfast_bridge::{Bridge, Events, Io};
+use tokio::sync::Notify;
+use zapfast::backend::{Backend, Command as AppCommand, Event as AppEvent, Waker};
+use zapfast::i18n::Locale;
+use zapfast::model::AccountId;
+use zapfast::paths::AccountDirs;
+use zapfast_bridge::protocol::CommandEnvelope;
+use zapfast_bridge::{Bridge, Events, Io, ZFB_ERR_ARGUMENT, ZFB_ERR_INTERNAL};
 
-/// How often the backend's queue is read. Its `Waker` could replace this.
-const POLL: Duration = Duration::from_millis(20);
-/// Shorter than the bridge's own wait in `zfb_destroy`.
-const STOP: Duration = Duration::from_secs(4);
+use adapter::{Adapter, Answers};
 
-/// Hands `backend` to a bridge worker and returns the handle for the C ABI.
-/// The caller keeps the startup permit, and with it the decision to open an
-/// account at all.
-pub fn start(backend: Backend) -> std::io::Result<u64> {
-    let bridge = Bridge::start(move |io| serve(Owned(backend), io))?;
-    Ok(zapfast_bridge::register(bridge))
+/// The backend gives its connection five seconds to stop. This is longer, and
+/// than the wait of `zfb_destroy` too, which then says that it did not stop.
+const STOP: Duration = Duration::from_secs(8);
+
+/// What the adapter talks to: the application, or its stand-in for tests.
+trait App {
+    fn send(&mut self, command: AppCommand);
+    /// Resolves when there may be something to `poll`.
+    async fn changed(&mut self);
+    fn poll(&mut self) -> Vec<AppEvent>;
 }
 
-/// Stops the runtime however the worker ends, a panic included.
-struct Owned(Backend);
-
-impl Drop for Owned {
-    fn drop(&mut self) {
-        self.0.request_shutdown();
-        self.0.wait_for_shutdown(Instant::now() + STOP);
-    }
+/// The application's backend. Stops its runtime however the worker ends, a
+/// panic included.
+struct Linked {
+    backend: Backend,
+    /// No window: the backend's `Waker` only knows how to ask one to repaint.
+    repaint: egui::Context,
+    woken: Arc<Notify>,
 }
 
-async fn serve(backend: Owned, mut io: Io) {
-    let mut adapter = Adapter::default();
-    let mut tick = tokio::time::interval(POLL);
-    loop {
-        tokio::select! {
-            command = io.commands.recv() => {
-                let Some(CommandEnvelope { id, command, .. }) = command else { return };
-                let offline = backend.0.is_offline();
-                match adapter.command(id, command, offline) {
-                    Ok((commands, answers)) => {
-                        for command in commands { backend.0.send(command); }
-                        if !send(&mut io.events, answers).await { return }
-                    }
-                    Err(code) => {
-                        if !io.events.send(Some(id), Event::Error { code }).await { return }
-                    }
-                }
-            }
-            _ = tick.tick() => {
-                for event in backend.0.poll() {
-                    if !send(&mut io.events, adapter.event(event)).await { return }
-                }
-            }
+impl Linked {
+    /// The backend waits for its startup permit before it touches the account.
+    fn spawn(dirs: AccountDirs) -> Self {
+        let woken = Arc::new(Notify::new());
+        let ring = Arc::clone(&woken);
+        let repaint = egui::Context::default();
+        repaint.set_request_repaint_callback(move |_| ring.notify_one());
+        let waker = Waker::default();
+        waker.attach(&repaint);
+        Self {
+            backend: Backend::spawn(dirs, Locale::default(), waker),
+            repaint,
+            woken,
         }
     }
 }
 
-type Answers = Vec<(Option<u64>, Event)>;
+impl App for Linked {
+    fn send(&mut self, command: AppCommand) {
+        self.backend.send(command);
+    }
+
+    async fn changed(&mut self) {
+        self.woken.notified().await;
+        // egui stays silent about further requests until this one is served.
+        // The events are read after it, so none can slip in between.
+        let _ = self.repaint.run_logic(&egui::RawInput::default(), |_| {});
+    }
+
+    fn poll(&mut self) -> Vec<AppEvent> {
+        self.backend.poll()
+    }
+}
+
+impl Drop for Linked {
+    fn drop(&mut self) {
+        self.backend.request_shutdown();
+        self.backend.wait_for_shutdown(Instant::now() + STOP);
+    }
+}
+
+async fn serve(mut app: impl App, mut io: Io) {
+    let mut adapter = Adapter::default();
+    loop {
+        tokio::select! {
+            command = io.commands.recv() => {
+                let Some(CommandEnvelope { id, command, .. }) = command else { return };
+                if !send(&mut io.events, adapter.command(id, command)).await { return }
+            }
+            () = app.changed() => {
+                for event in app.poll() {
+                    if !send(&mut io.events, adapter.event(event)).await { return }
+                }
+            }
+        }
+        for command in adapter.take_outgoing() {
+            app.send(command);
+        }
+    }
+}
 
 async fn send(events: &mut Events, answers: Answers) -> bool {
     for (id, event) in answers {
@@ -75,224 +109,51 @@ async fn send(events: &mut Events, answers: Answers) -> bool {
     true
 }
 
-struct Unacknowledged {
-    id: u64,
-    chat: String,
-    text: String,
-    client_id: String,
+fn open_account(dir: &Path) -> std::io::Result<Bridge> {
+    let dirs = AccountDirs {
+        id: AccountId::first(),
+        state: dir.join("state"),
+        cache: dir.join("cache"),
+    };
+    dirs.ensure()?;
+    let mut app = Linked::spawn(dirs);
+    if let Some(permit) = app.backend.take_startup() {
+        let _ = permit.send(());
+    }
+    Bridge::start(move |io| serve(app, io))
 }
 
-#[derive(Default)]
-struct Adapter {
-    /// The chats that may be shown. Locked ones never enter it, and messages
-    /// of a chat outside it do not cross.
-    chats: Vec<model::Chat>,
-    /// Chats asked for, with the command that did.
-    opening: Vec<(u64, String)>,
-    sending: Vec<Unacknowledged>,
-}
-
-impl Adapter {
-    fn command(
-        &mut self,
-        id: u64,
-        command: Command,
-        offline: bool,
-    ) -> Result<(Vec<AppCommand>, Answers), ErrorCode> {
-        let chat = match &command {
-            Command::Refresh => return Ok((vec![], vec![(Some(id), self.snapshot())])),
-            Command::SelectChat { chat } | Command::SendText { chat, .. } => chat,
-        };
-        let row = self.chats.iter().find(|row| row.id == *chat);
-        let row = row.ok_or(ErrorCode::UnknownChat)?;
-        let read_only = row.read_only || row.kind == model::ChatKind::Broadcast;
-        if offline {
-            return Err(ErrorCode::Unavailable);
+/// # Safety
+/// `dir` must be readable for `dir_len` bytes and `out_bridge` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zfb_open_backend(
+    dir: *const u8,
+    dir_len: usize,
+    out_bridge: *mut u64,
+) -> i32 {
+    let start = |bytes: &[u8]| {
+        let dir = std::str::from_utf8(bytes).map_err(|_| ZFB_ERR_ARGUMENT)?;
+        let dir = Path::new(dir);
+        // An empty or relative one would open an account wherever the program
+        // happened to be started.
+        if !dir.is_absolute() {
+            return Err(ZFB_ERR_ARGUMENT);
         }
-        let commands = match command {
-            Command::Refresh => vec![],
-            Command::SelectChat { chat } => {
-                self.opening.push((id, chat.clone()));
-                vec![
-                    AppCommand::LoadChat {
-                        chat: chat.clone(),
-                        before: None,
-                    },
-                    // Read here, without telling the sender.
-                    AppCommand::MarkRead {
-                        chat,
-                        receipts: false,
-                    },
-                ]
-            }
-            Command::SendText {
-                chat,
-                text,
-                client_id,
-            } => {
-                if read_only {
-                    return Err(ErrorCode::ReadOnlyChat);
-                }
-                if text.trim().is_empty() {
-                    return Err(ErrorCode::EmptyText);
-                }
-                if text.len() > MAX_TEXT_BYTES {
-                    return Err(ErrorCode::TextTooLong);
-                }
-                self.sending.push(Unacknowledged {
-                    id,
-                    chat: chat.clone(),
-                    text: text.clone(),
-                    client_id,
-                });
-                vec![AppCommand::SendText {
-                    chat,
-                    text,
-                    quoting: None,
-                    mentions: vec![],
-                    preview: None,
-                }]
-            }
-        };
-        Ok((commands, vec![]))
-    }
-
-    fn event(&mut self, event: AppEvent) -> Answers {
-        match event {
-            AppEvent::Link(status) if status.is_connected() => vec![(None, Event::Ready)],
-            AppEvent::Chats(chats) => {
-                self.chats = chats;
-                self.chats.retain(|row| !row.locked);
-                vec![(None, self.snapshot())]
-            }
-            AppEvent::ChatUpdated(row) if row.locked => self.remove(&row.id),
-            AppEvent::ChatUpdated(row) => {
-                let shown = chat(&row);
-                match self.chats.iter_mut().find(|known| known.id == row.id) {
-                    Some(known) => *known = *row,
-                    None => self.chats.push(*row),
-                }
-                vec![(None, Event::ChatUpdated { chat: shown })]
-            }
-            AppEvent::ChatRemoved { chat } => self.remove(&chat),
-            AppEvent::Messages { chat, .. } if !self.shows(&chat) => vec![],
-            AppEvent::MessageUpdated(row) if !self.shows(&row.chat) => vec![],
-            AppEvent::Incoming { chat, .. } if !self.shows(&chat) => vec![],
-            AppEvent::Messages {
-                chat,
-                messages,
-                older,
-                complete,
-            } => {
-                // The backend uses one event for a page and for a single new
-                // row; the protocol's `messages` replaces the whole history. A
-                // page of one row can only be a whole chat.
-                let page = !older && (complete || messages.len() != 1);
-                let asked = self.opening.iter().position(|(_, asked)| *asked == chat);
-                match asked.filter(|_| page) {
-                    Some(at) => {
-                        let (id, _) = self.opening.remove(at);
-                        let messages = messages.iter().map(message).collect();
-                        vec![(Some(id), Event::Messages { chat, messages })]
-                    }
-                    None => messages.iter().map(|row| self.updated(row)).collect(),
-                }
-            }
-            AppEvent::MessageUpdated(row) => vec![self.updated(&row)],
-            AppEvent::Incoming { message: row, .. } => vec![self.updated(&row)],
-            AppEvent::SendRefused {
-                chat,
-                unsent: Unsent::Text(text),
-                ..
-            } => {
-                let id = self.settle(&chat, &text).map(|sent| sent.id);
-                let code = ErrorCode::Unavailable;
-                vec![(id, Event::Error { code })]
-            }
-            // Its text may quote private data, so only the fact crosses.
-            AppEvent::Error(_) => {
-                let code = ErrorCode::Unavailable;
-                vec![(None, Event::Error { code })]
-            }
-            _ => vec![],
-        }
-    }
-
-    fn shows(&self, chat: &str) -> bool {
-        self.chats.iter().any(|row| row.id == chat)
-    }
-
-    fn remove(&mut self, chat: &str) -> Answers {
-        self.chats.retain(|row| row.id != chat);
-        vec![(None, self.snapshot())]
-    }
-
-    fn snapshot(&self) -> Event {
-        let chats = self.chats.iter().map(chat).collect();
-        Event::Snapshot { chats }
-    }
-
-    fn updated(&mut self, row: &model::Message) -> (Option<u64>, Event) {
-        let message = message(row);
-        let sent = (row.from_me && row.status == model::Delivery::Pending)
-            .then(|| self.settle(&message.chat, &message.text))
-            .flatten();
-        let id = sent.as_ref().map(|sent| sent.id);
-        let client_id = sent.map(|sent| sent.client_id);
-        (id, Event::MessageUpdated { client_id, message })
-    }
-
-    fn settle(&mut self, chat: &str, text: &str) -> Option<Unacknowledged> {
-        let at = self
-            .sending
-            .iter()
-            .position(|sent| sent.chat == chat && sent.text == text)?;
-        Some(self.sending.remove(at))
-    }
+        open_account(dir).map_err(|_| ZFB_ERR_INTERNAL)
+    };
+    // SAFETY: forwarded from this function's own contract.
+    unsafe { zapfast_bridge::open(dir, dir_len, out_bridge, start) }
 }
 
-fn chat(row: &model::Chat) -> Chat {
-    Chat {
-        id: row.id.clone(),
-        name: row.name.clone(),
-        kind: match row.kind {
-            model::ChatKind::Direct => ChatKind::Direct,
-            model::ChatKind::Group => ChatKind::Group,
-            model::ChatKind::Broadcast => ChatKind::Channel,
-        },
-        last_activity: row.last_activity,
-        unread: row.unread,
-        favorite: row.favorite,
-        preview: row
-            .last
-            .as_ref()
-            .map_or_else(String::new, |last| last.summary.clone()),
-    }
-}
-
-fn message(row: &model::Message) -> Message {
-    Message {
-        id: row.id.clone(),
-        chat: row.chat.clone(),
-        from_me: row.from_me,
-        // Without a name the sender is only an address, which is not for show.
-        sender: row.sender_name.clone().unwrap_or_default(),
-        text: match &row.content {
-            model::Content::Text { text, .. } | model::Content::Interactive { text, .. } => {
-                text.clone()
-            }
-            other => other.full_summary(),
-        },
-        timestamp: row.timestamp,
-        delivery: match row.status {
-            model::Delivery::Pending => Delivery::Sending,
-            // The protocol has no "received"; the UI shows no state for it.
-            model::Delivery::None | model::Delivery::Delivered => Delivery::Delivered,
-            model::Delivery::Sent => Delivery::Sent,
-            model::Delivery::Read | model::Delivery::Played => Delivery::Read,
-            model::Delivery::Failed => Delivery::Failed,
-        },
-    }
+/// # Safety
+/// `out_bridge` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zfb_open_rehearsal(out_bridge: *mut u64) -> i32 {
+    let start = |_: &[u8]| {
+        Bridge::start(|io| serve(rehearsal::Rehearsal::new(), io)).map_err(|_| ZFB_ERR_INTERNAL)
+    };
+    // SAFETY: no bytes are passed; the rest is this function's own contract.
+    unsafe { zapfast_bridge::open(std::ptr::null(), 0, out_bridge, start) }
 }
 
 #[cfg(test)]
@@ -300,37 +161,45 @@ mod tests {
     use super::*;
 
     #[test]
-    fn commands_become_the_applications_own() {
-        let mut adapter = Adapter {
-            chats: vec![model::Chat::new("1@g.us".into(), "Example".into())],
-            ..Adapter::default()
+    fn without_a_permit_the_real_runtime_starts_and_stops_untouched() {
+        let root = std::env::temp_dir().join(format!("zapfast-bridge-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let app = Linked::spawn(AccountDirs {
+            id: AccountId::first(),
+            state: root.join("state"),
+            cache: root.join("cache"),
+        });
+        let bridge = Bridge::start(move |io| serve(app, io)).unwrap();
+        assert!(bridge.join(), "it did not stop");
+        let touched = std::fs::read_dir(&root).unwrap().count();
+        assert_eq!(touched, 0, "it touched the account");
+        std::fs::remove_dir(&root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn every_wake_is_heard() {
+        let woken = Arc::new(Notify::new());
+        let ring = Arc::clone(&woken);
+        let repaint = egui::Context::default();
+        repaint.set_request_repaint_callback(move |_| ring.notify_one());
+        let waker = Waker::default();
+        waker.attach(&repaint);
+        let mut app = Linked {
+            backend: Backend::detached().0,
+            repaint,
+            woken,
         };
-        let select = Command::SelectChat {
-            chat: "1@g.us".into(),
-        };
-        let (commands, _) = adapter.command(1, select.clone(), false).unwrap();
-        assert!(matches!(
-            commands.as_slice(),
-            [
-                AppCommand::LoadChat { before: None, .. },
-                AppCommand::MarkRead {
-                    receipts: false,
-                    ..
-                }
-            ]
-        ));
-        let text = Command::SendText {
-            chat: "1@g.us".into(),
-            text: "hi".into(),
-            client_id: "local-2".into(),
-        };
-        let (commands, _) = adapter.command(2, text, false).unwrap();
-        assert!(
-            matches!(commands.as_slice(), [AppCommand::SendText { chat, text, .. }] if chat == "1@g.us" && text == "hi")
-        );
-        assert_eq!(
-            adapter.command(3, select, true).unwrap_err(),
-            ErrorCode::Unavailable
-        );
+        for _ in 0..50 {
+            waker.wake();
+            let heard = tokio::time::timeout(Duration::from_secs(5), app.changed());
+            heard.await.expect("a wake was lost");
+            // egui repeats a request once to settle; then it must go quiet.
+            let quiet = Duration::from_millis(5);
+            for _ in 0..3 {
+                let _ = tokio::time::timeout(quiet, app.changed()).await;
+            }
+            let more = tokio::time::timeout(quiet, app.changed()).await;
+            assert!(more.is_err(), "it repaints forever");
+        }
     }
 }

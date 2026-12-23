@@ -56,10 +56,29 @@ pub extern "C" fn zfb_abi_version() -> u32 {
     PROTOCOL_VERSION
 }
 
-/// Registers a bridge running a custom worker, for Rust code that supplies its
-/// own backend. The handle works with every function below.
-pub fn register(bridge: Bridge) -> u64 {
-    REGISTRY.insert(bridge)
+/// The common part of every function that starts a bridge: `start` gets the
+/// caller's bytes, and the handle of what it returns goes to `out_bridge`.
+///
+/// # Safety
+/// `data` must be readable for `len` bytes and `out_bridge` writable.
+pub unsafe fn open(
+    data: *const u8,
+    len: usize,
+    out_bridge: *mut u64,
+    start: impl FnOnce(&[u8]) -> Result<Bridge, i32>,
+) -> i32 {
+    guard(|| {
+        if out_bridge.is_null() {
+            return Err(ZFB_ERR_ARGUMENT);
+        }
+        // SAFETY: checked for null; writable by the caller's promise.
+        unsafe { out_bridge.write(0) };
+        // SAFETY: forwarded from this function's own contract.
+        let bridge = start(unsafe { input(data, len) }?)?;
+        // SAFETY: as above.
+        unsafe { out_bridge.write(REGISTRY.insert(bridge)) };
+        Ok(ZFB_OK)
+    })
 }
 
 /// # Safety
@@ -70,14 +89,7 @@ pub unsafe extern "C" fn zfb_create(
     config_len: usize,
     out_bridge: *mut u64,
 ) -> i32 {
-    guard(|| {
-        if out_bridge.is_null() {
-            return Err(ZFB_ERR_ARGUMENT);
-        }
-        // SAFETY: checked for null; writable by the caller's promise.
-        unsafe { out_bridge.write(0) };
-        // SAFETY: forwarded from this function's own contract.
-        let bytes = unsafe { input(config, config_len) }?;
+    let start = |bytes: &[u8]| {
         let config: Config = if bytes.is_empty() {
             Config::default()
         } else {
@@ -86,12 +98,10 @@ pub unsafe extern "C" fn zfb_create(
         if !config.is_valid() {
             return Err(ZFB_ERR_PROTOCOL);
         }
-        let bridge =
-            Bridge::start(move |io| mock::run(config, io)).map_err(|_| ZFB_ERR_INTERNAL)?;
-        // SAFETY: as above.
-        unsafe { out_bridge.write(register(bridge)) };
-        Ok(ZFB_OK)
-    })
+        Bridge::start(move |io| mock::run(config, io)).map_err(|_| ZFB_ERR_INTERNAL)
+    };
+    // SAFETY: forwarded from this function's own contract.
+    unsafe { open(config, config_len, out_bridge, start) }
 }
 
 /// # Safety

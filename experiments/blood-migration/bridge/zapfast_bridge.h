@@ -45,6 +45,16 @@ uint32_t zfb_abi_version(void);
  * failure it is zero. */
 int32_t zfb_create(const uint8_t *config, size_t config_len, uint64_t *out_bridge);
 
+/* Only in the library built from bridge/backend. Opens the account kept under
+ * the directory `dir` with the application's own backend. That unlocks its
+ * archive through the desktop keyring and CONNECTS TO WHATSAPP when there is a
+ * network, so tests run it without one. */
+int32_t zfb_open_backend(const uint8_t *dir, size_t dir_len, uint64_t *out_bridge);
+
+/* Only in the library built from bridge/backend. The same adapter over a
+ * scripted stand-in for the backend, for tests: see rehearsal.rs. */
+int32_t zfb_open_rehearsal(uint64_t *out_bridge);
+
 /* Queues one command; the bytes are copied. Never waits. */
 int32_t zfb_send_command(uint64_t bridge, const uint8_t *command, size_t command_len);
 

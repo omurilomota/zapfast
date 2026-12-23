@@ -1,43 +1,10 @@
 namespace zapfast_bridge
 
-/// How long the loop sleeps between polls: briefly while an answer is due. A
-/// timer message would do too, but every message repaints the window, which
-/// cost 13% of a core at rest.
-fn poll_every_ms(s: zapfast_poc.State) -> u64 {
-    if s.is_waiting() { 15 } else { 250 }
-}
-
-fn shell(_s: zapfast_poc.State, mut sh: ui.app.Shell<ui.app.Main, zapfast_poc.Msg>) {
-    sh.window(ui.app.MAIN, "ZapFast × Blood", 980.0, 620.0)
-}
-
-fn draw(_w: ui.app.Main, s: zapfast_poc.State, mut v: ui.View<zapfast_poc.Msg>) {
-    zapfast_poc.draw(s, mut v)
-}
-
 /// Exits 2 without a window and 3 without a worker.
 pub fn main() -> u8 {
-    provide { ui.WindowHost, Zfb } { run() }
-}
-
-fn run() -> u8 needs { ui.WindowHost, Zfb } {
-    let opened: Option<Bridge> = try { .Some(open("")?) } catch { BridgeError { .. } => .None }
-    let .Some(b) = opened else { return 3 }
-    let status = window(b)
-    let closed = try { b.close()?; true } catch { BridgeError { .. } => false }
-    if closed { status } else { 3 }
-}
-
-fn window(b: Bridge) -> u8 needs { ui.WindowHost, Zfb } {
-    let s = zapfast_poc.State { link: .Connecting }
-    let r = ui.app.Runner.open<ui.app.Main, zapfast_poc.Msg>()
-    defer r.close()
-    r.set_idle_wait_ms(poll_every_ms(s))
-    while r.next(mut s, shell, draw, zapfast_poc.on) {
-        if r.has_open_error(ui.app.MAIN) { return 2 }
-        if sync(mut s, b) { r.invalidate_all() }
-        r.set_idle_wait_ms(poll_every_ms(s))
+    provide { ui.WindowHost, Zfb } {
+        let opened: Option<Bridge> = try { .Some(open("")?) } catch { BridgeError { .. } => .None }
+        let .Some(b) = opened else { return 3 }
+        show(b)
     }
-    // The worker winds down while the window goes; `run` then waits for it.
-    try { b.request_stop()?; 0 } catch { BridgeError { .. } => 3 }
 }

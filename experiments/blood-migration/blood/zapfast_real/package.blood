@@ -1,0 +1,25 @@
+/// Runs the same window over ZapFast's own backend, through `bridge/backend`.
+/// That library also has every function `zapfast_bridge` declares, so the two
+/// cannot be linked together: `scripts/validate.sh backend-window` builds this
+/// package with it in place of the synthetic one.
+Package {
+    name: "zapfast_real"
+    src: "src"
+    entry: "zapfast_real.main"
+    deps: [
+        Dep { name: "zapfast_poc" }
+        Dep { name: "zapfast_bridge", allow_ffi: true }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+    ffi: Ffi {
+        symbols: ["zfb_open_*"]
+        linux: Link {
+            lib_dirs: ["native"]
+            libs: ["zapfast_backend_bridge"]
+        }
+    }
+    batches: [
+        Batch { name: "zapfast_real", include: ["zapfast_real/src/*.blood"], exclude: ["zapfast_real/src/*_tests.blood"] }
+        Batch { name: "tests", marks: [.Test], include: ["zapfast_real/src/*_tests.blood"] }
+    ]
+}

@@ -1,0 +1,26 @@
+namespace zapfast_real
+
+/// The two functions only the library over the real backend has.
+pub extern service Real {
+    fn open_backend(dir: [u8], mut out_bridge: u64) -> i32 = "zfb_open_backend"
+    fn open_rehearsal(mut out_bridge: u64) -> i32 = "zfb_open_rehearsal"
+}
+
+/// Opens the account kept under `dir`, an absolute path. With a network this
+/// connects to WhatsApp.
+pub fn open_account(dir: str) -> zapfast_bridge.Bridge needs { Real } fails { zapfast_bridge.BridgeError } {
+    let id: u64 = 0
+    zapfast_bridge.check(Real.open_backend(dir, mut id))?
+    zapfast_bridge.Bridge { id }
+}
+
+/// Exits 2 without a window, 3 without a backend and 64 without the account's
+/// folder as its argument: there is no default, so no account opens by mistake.
+pub fn main() -> u8 needs { std.sys.Env } {
+    let .Some(dir) = std.sys.Env.arg(0) else { return 64 }
+    provide { ui.WindowHost, zapfast_bridge.Zfb, Real } {
+        let opened: Option<zapfast_bridge.Bridge> = try { .Some(open_account(dir)?) } catch { zapfast_bridge.BridgeError { .. } => .None }
+        let .Some(b) = opened else { return 3 }
+        zapfast_bridge.show(b)
+    }
+}

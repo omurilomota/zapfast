@@ -34,7 +34,7 @@ window() { # label command...
       sleep 0.005
     done
     took+=($((($(date +%s%N) - from) / 1000000)))
-    [ "$run" = 10 ] || { kill $app; wait $app 2>/dev/null || true; sleep 0.3; }
+    [[ "$run" = 10 ]] || { kill $app; wait $app 2>/dev/null || true; sleep 0.3; }
   done
   sleep 5
   local before after
@@ -49,4 +49,4 @@ window() { # label command...
   wait $app 2>/dev/null || true
 }
 window blood "$work/zapfast-bridge"
-[ -z "${ZAPFAST:-}" ] || window zapfast "$ZAPFAST" --demo --demo-size 980x620
+[[ -z "${ZAPFAST:-}" ]] || window zapfast "$ZAPFAST" --demo --demo-size 980x620
