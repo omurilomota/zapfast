@@ -43,6 +43,7 @@ Clicks :: struct {
 	raylib: Mouse_Callback,
 	down:   [16]bool,
 	count:  int,
+	held:   bool,
 }
 clicks: Clicks
 
@@ -152,13 +153,19 @@ tick :: proc(t: ^Ticker) {
 feed :: proc(ctx: ^mu.Context) -> (any: bool) {
 	at := rl.GetMousePosition()
 	x, y := i32(at.x), i32(at.y)
-	any = ctx.mouse_pos != {x, y} || rl.IsWindowResized()
+	moved := ctx.mouse_pos != {x, y}
+	any = moved || rl.IsWindowResized()
 	mu.input_mouse_move(ctx, x, y)
-	for down in clicks.down[:clicks.count] {
-		if down {mu.input_mouse_down(ctx, x, y, .LEFT)} else {mu.input_mouse_up(ctx, x, y, .LEFT)}
-		any = true
+	// microui ignores a press on what the pointer was not over a frame before,
+	// so a pointer that jumps and clicks at once is shown to it first.
+	clicks.held = moved && clicks.count > 0 && !clicks.held
+	if !clicks.held {
+		for down in clicks.down[:clicks.count] {
+			if down {mu.input_mouse_down(ctx, x, y, .LEFT)} else {mu.input_mouse_up(ctx, x, y, .LEFT)}
+			any = true
+		}
+		clicks.count = 0
 	}
-	clicks.count = 0
 	if wheel := rl.GetMouseWheelMove(); wheel != 0 {
 		mu.input_scroll(ctx, 0, i32(wheel * -60))
 		any = true
