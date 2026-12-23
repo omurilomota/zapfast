@@ -1,5 +1,5 @@
-// The Odin third of the comparison in SPEC.md. The others are `bench/rust` and
-// `bench/blood`; each prints the lines `scripts/compare.py` reads.
+// The Odin third of the comparison in SPEC.md. The others are `rust/`
+// and `blood/zapfast_compare/`; each prints the lines `scripts/compare.py` reads.
 package bench
 
 import "core:encoding/json"

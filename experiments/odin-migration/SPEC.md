@@ -1,9 +1,10 @@
 # Comparação Rust × Blood × Odin: especificação e critérios
 
-Escrito e publicado **antes** de qualquer medição. As três implementações fazem
-o mesmo trabalho sobre os mesmos dados e têm de chegar ao mesmo resultado: cada
-caso devolve uma soma de verificação, e `scripts/compare.py` recusa a comparação
-quando as três não são iguais.
+Escrito **antes** de qualquer medição e enviado ao GitHub depois de um primeiro
+teste local só do Odin, sem comparação. Os critérios não mudaram desde então. As
+três implementações fazem o mesmo trabalho sobre os mesmos dados e têm de chegar
+ao mesmo resultado: cada caso devolve uma soma de verificação, e
+`scripts/compare.py` recusa a comparação quando as três não são iguais.
 
 ## Regras
 
