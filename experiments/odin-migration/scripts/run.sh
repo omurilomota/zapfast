@@ -73,7 +73,7 @@ build_odin() {
 # the frozen proof of concept. Its window takes no arguments, so the one with
 # many chats is another build.
 build_blood() {
-  "$blood_experiment/scripts/validate.sh" blood-fetch blood-build
+  GITHUB_ACTIONS='' "$blood_experiment/scripts/validate.sh" blood-fetch blood-build
   cp "$work/zapfast-bridge" "$bin/blood-window"
   cd "$work/ws"
   cp -r "$root/blood/zapfast_compare" .

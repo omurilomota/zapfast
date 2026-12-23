@@ -447,7 +447,12 @@ frames :: proc() {
 		if n >= WARM_UPS * 20 {append(&took, since(from))}
 		free_all(context.temp_allocator)
 	}
-	assert(ctx.command_list.idx > 10_000)
+	command: ^mu.Command
+	texts := 0
+	for variant in mu.next_command_iterator(ctx, &command) {
+		if _, ok := variant.(^mu.Command_Text); ok {texts += 1}
+	}
+	assert(texts > 50, "the list and the messages were not drawn")
 	latency("frame_1000", took[:])
 }
 
