@@ -47,6 +47,16 @@ jobs:
         run: |
           cd experiments/blood-migration
           scripts/validate.sh $(scripts/validate.sh --list | grep -v '^backend-')
+      - name: DEV measure and mutate
+        if: always()
+        run: |
+          cd experiments/blood-migration
+          scripts/bench.sh > /tmp/bench.txt 2>&1 || true
+          t=$(tail -c 3800 /tmp/bench.txt); echo "::notice title=bench::${t//$'\n'/%0A}"
+          sed -i 's/        if s.find_chat(m.chat) is .Some(_) { s.messages.push(move m) }/        s.messages.push(move m)/' blood/zapfast_poc/src/model.blood
+          git diff --stat -- blood/zapfast_poc/src/model.blood
+          scripts/validate.sh blood-test > /tmp/mutant.txt 2>&1 || true
+          t=$(grep -v '^Workspace' /tmp/mutant.txt | tail -c 3000); echo "::notice title=mutant::${t//$'\n'/%0A}"
       # Synthetic chats only. Screenshots never enter the repository.
       - uses: actions/upload-artifact@v7
         if: always()
@@ -68,6 +78,17 @@ jobs:
             dbus gnome-keyring
       - name: Validate
         run: experiments/blood-migration/scripts/validate.sh blood-fetch backend-adapter backend-window
+      - name: DEV shots
+        if: always()
+        run: |
+          cd experiments/blood-migration/target/validate/real
+          for n in 1-open 2-sent; do
+            convert $n.png -colors 32 -strip PNG8:$n-s.png
+            base64 -w0 $n-s.png > $n.b64; wc -c $n.b64
+            split -b 3900 -d -a 2 $n.b64 $n.part
+            k=notice; [ $n = 1-open ] || k=warning
+            for f in $n.part*; do echo "::$k title=SHOT $f::$(cat $f)"; done
+          done
       # An invented account, opened without a network.
       - uses: actions/upload-artifact@v7
         if: always()
