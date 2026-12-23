@@ -1,0 +1,103 @@
+/// Pure application models for the ZapFast PoC, mirroring a subset of
+/// `src/model.rs` (Chat, Message, Delivery, ChatFilter) without any
+/// protocol, archive or rendering dependency. Synthetic data only.
+namespace zapfast_poc.model
+
+@derive(Copy, Eq)
+pub enum Delivery { Sending, Sent, Delivered, Read }
+
+@derive(Copy, Eq)
+pub enum ChatKind { Direct, Group, Channel }
+
+@derive(Copy, Eq)
+pub enum ChatFilter { All, Unread, Groups, Favorites }
+
+@derive(Copy, Eq)
+pub enum ThemeChoice { Dark, Light }
+
+/// One chat row: the subset of `model::Chat` the PoC renders.
+pub struct ChatSummary {
+    pub id: str = ""
+    pub name: str = ""
+    pub kind: ChatKind = .Direct
+    pub last_activity: i64 = 0
+    pub unread: u32 = 0
+    pub favorite: bool = false
+    pub last_summary: str = ""
+}
+
+/// One message row: the subset of `model::Message` the PoC renders.
+/// Text only in this phase; media kinds arrive with the real backend.
+pub struct MessageRow {
+    pub id: str = ""
+    pub chat: str = ""
+    pub from_me: bool = false
+    pub sender_name: str = ""
+    pub text: str = ""
+    pub timestamp: i64 = 0
+    pub status: Delivery = .Sent
+}
+
+/// Whether a chat passes a list filter (mirrors `ChatFilter` semantics:
+/// Unread = unread > 0; Groups = kind == .Group; Favorites = favorite).
+pub fn chat_matches(c: ChatSummary, filter: ChatFilter) -> bool {
+    match filter {
+        .All => true
+        .Unread => c.unread > 0
+        .Groups => c.kind is .Group
+        .Favorites => c.favorite
+    }
+}
+
+/// Visible chats, newest activity first. Stable for equal timestamps
+/// (original order preserved by the insertion scan).
+pub fn visible_chats(chats: Vec<ChatSummary>, filter: ChatFilter) -> Vec<ChatSummary> {
+    let out: Vec<ChatSummary> = []
+    for c in chats {
+        if chat_matches(c, filter) { out.push(c) }
+    }
+    // Insertion sort by descending last_activity.
+    let i: u64 = 0
+    while i < out.len() {
+        if i > 0 && out[i].last_activity > out[i - 1].last_activity {
+            let tmp = out[i]
+            out[i] = out[i - 1]
+            out[i - 1] = tmp
+            if i > 1 { i -= 1 } else { i += 1 }
+        } else {
+            i += 1
+        }
+    }
+    out
+}
+
+/// Total unread across all chats (the rail badge).
+pub fn total_unread(chats: Vec<ChatSummary>) -> u32 {
+    let total: u32 = 0
+    for c in chats { total += c.unread }
+    total
+}
+
+/// Messages of one chat in arrival order (timestamp, then input order).
+pub fn messages_for(messages: Vec<MessageRow>, chat: str) -> Vec<MessageRow> {
+    let out: Vec<MessageRow> = []
+    for m in messages {
+        if m.chat == chat { out.push(m) }
+    }
+    out
+}
+
+/// Appends an outgoing synthetic message; returns the new message and
+/// the updated chat summary (activity + preview). Pure: callers own
+/// both vectors and swap them in.
+pub fn send_text(chat: ChatSummary, text: str, now: i64) -> MessageRow {
+    MessageRow {
+        id: "poc-${chat.id}-${now}",
+        chat: chat.id,
+        from_me: true,
+        sender_name: "You",
+        text: text,
+        timestamp: now,
+        status: .Sending,
+    }
+}
