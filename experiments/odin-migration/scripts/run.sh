@@ -192,6 +192,9 @@ use_window() { # name, then x and y of the second chat, the composer and Quit
   mkdir -p "$shots"
   launch "$out/$name-window.log" "$bin/$name-window"
   sleep 3
+  # There may be no window manager to give it the keyboard.
+  xdotool windowfocus "$shown"
+  sleep 0.5
   import -window "$shown" "$shots/1-open.png"
   xdotool mousemove --window "$shown" "$2" "$3" click 1
   sleep 1
@@ -224,7 +227,7 @@ run_window() {
   unset WAYLAND_DISPLAY
   mkdir -p "$out/shots"
   use_window odin 150 165 600 598 940 18
-  use_window rust 55 133 500 602 208 12
+  use_window rust 55 133 500 600 180 12
   measure_window rust
   measure_window blood
   measure_window odin
