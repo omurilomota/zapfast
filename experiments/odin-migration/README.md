@@ -7,15 +7,15 @@ alterado, e a PoC em Blood está congelada.
 ## Resposta
 
 **Continuar em Rust e encerrar a tentativa de migração.** Pelos critérios da
-especificação, nem Blood nem Odin é candidata, e o veredito foi o mesmo em duas
-máquinas do CI. Falta repetir em um PC de verdade: ver [Rodar](#rodar).
+especificação, nem Blood nem Odin é candidata, e o veredito foi o mesmo em três
+máquinas do CI, duas Intel e uma AMD. Falta repetir em um PC de verdade: ver [Rodar](#rodar).
 
 | Critério | Precisa | Blood | Odin |
 |---|---|---|---|
-| Ganhos nos 13 casos representativos | 8 | 4 e 5 | 2 e 2 |
-| Perdas | 0 | 3 e 3 | 10 e 10 |
+| Ganhos nos 13 casos representativos | 8 | 4, 5 e 4 | 2, 2 e 2 |
+| Perdas | 0 | 3, 3 e 3 | 10, 10 e 10 |
 | Ganhos que poupam 1 ms por ação | 1 | 0 | 0 |
-| Memória, 100 mil conversas ÷ Rust | até 1,2 | 0,65 e 0,66 | 1,11 e 1,12 |
+| Memória, 100 mil conversas ÷ Rust | até 1,2 | 0,65 a 0,66 | 1,11 a 1,12 |
 
 **O gargalo é a serialização, não a linguagem nem a chamada C.** A chamada custa
 cerca de 1 ns. Das voltas com 1000 conversas (878 µs em Rust), 626 µs são
@@ -34,8 +34,8 @@ contra 610 µs, e contra 521 µs do Blood.
 
 Mediana de 3 passagens, cada uma com 3 rodadas de aquecimento e 15 medidas. As
 28 somas de verificação foram iguais nas três linguagens. Execução de `023e65b`, em
-um Xeon 6975P-C compartilhado; a de `e020d61`, em um Xeon 8573C, teve
-tempos maiores e proporções parecidas. **Negrito**: conta para a decisão.
+um Xeon 6975P-C compartilhado; as de `e020d61`, em um Xeon 8573C, e `ef64e80`, em um
+EPYC 9V74, deram proporções parecidas. **Negrito**: conta para a decisão.
 
 | Caso | Rust | Blood | Odin | Blood ÷ Rust | Odin ÷ Rust |
 |---|---:|---:|---:|---:|---:|
@@ -95,9 +95,10 @@ O quadro do egui ainda leva 20 µs em triângulos. Os três cabem com folga nos
   Windows x64 e macOS arm64: os 28 testes passam e a janela é gerada, mas não foi
   aberta. Blood 0.0.19 não tem versão para Windows.
 - **A interface perde muito.** O raylib não faz composição de texto: sem emoji,
-  árabe, hindi ou chinês, nem fonte alternativa. Não há seleção de texto
-  nas mensagens nem leitor de tela. O microui guarda no máximo 256 KiB de comandos por quadro. A PoC mostra
-  só as 200 mensagens mais recentes. O ZapFast tem tudo isso.
+  árabe, hindi ou chinês, nem fonte alternativa. Não há seleção de
+  texto nas mensagens nem leitor de tela. O ZapFast tem tudo isso. O microui
+  também limita cada quadro a 256 KiB de comandos, e a PoC mostra só as 200
+  mensagens mais recentes.
 - **Defeitos encontrados no `dev-2026-12`.** O campo de texto do microui fecha o
   programa na primeira tecla, porque ninguém define o alocador do histórico de
   desfazer; o Odin corrigiu em `c1aaac6d`, dois dias depois da versão. O microui
@@ -110,8 +111,8 @@ O quadro do egui ainda leva 20 µs em triângulos. Os três cabem com folga nos
 
 ## O que isto não prova
 
-- As máquinas são compartilhadas. As perdas do Odin, de 1,9 a 4 vezes, estão longe
-  do ruído; os ganhos do Blood perto de 20% não estão.
+- As máquinas são compartilhadas. As perdas do Odin, de 1,4 a 4 vezes, passam do
+  ruído; os ganhos do Blood perto de 20% mudam de uma máquina para outra.
 - A especificação foi escrita antes de qualquer número, mas enviada ao GitHub
   depois de um primeiro teste local só do Odin, sem comparação. Os critérios não
   mudaram.
