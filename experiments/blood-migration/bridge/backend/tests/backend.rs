@@ -89,6 +89,17 @@ fn the_applications_events_cross_the_abi_with_their_command_ids() {
     send(bridge, 8, json!({ "type": "select_chat", "chat": CHAT }));
     send(bridge, 9, json!({ "type": "refresh" }));
     assert_eq!(next(bridge)["command_id"], 9);
+    // A message arriving before the page is not the page.
+    app.send(Event::Messages {
+        chat: CHAT.into(),
+        messages: vec![message("B", "early", false, Delivery::None)],
+        older: false,
+        complete: false,
+    })
+    .unwrap();
+    let early = next(bridge);
+    assert_eq!(early["command_id"], Value::Null);
+    assert_eq!(early["event"]["type"], "message_updated");
     app.send(Event::Messages {
         chat: CHAT.into(),
         messages: vec![message("A", "hello", false, Delivery::None)],

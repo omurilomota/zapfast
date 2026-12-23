@@ -46,7 +46,7 @@ Mesma máquina, Xvfb, renderização por software, 980×620, 10 aberturas:
 | Do exec à janela visível, mediana (mín–máx) | 26 ms (26–101) | 173 ms (159–1585) |
 | Memória em repouso (PSS) | 154 MB | 141 MB |
 | CPU em repouso, 10 s | 0,1% | 0,3% |
-| Binário | 2,2 MB + `libwgpu_native.so` (9,3 MB) | 89 MB |
+| Binário | 2,2 MB, mais `libwgpu_native.so` à parte | 89 MB |
 
 **Esta tabela não é comparação de desempenho.** O PoC faz uma fração do que o
 ZapFast faz, e cada um usa outro driver de software (Vulkan e OpenGL). Serve

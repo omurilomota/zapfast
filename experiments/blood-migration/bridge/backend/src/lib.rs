@@ -178,10 +178,18 @@ impl Adapter {
             AppEvent::Messages { chat, .. } if !self.shows(&chat) => vec![],
             AppEvent::MessageUpdated(row) if !self.shows(&row.chat) => vec![],
             AppEvent::Incoming { chat, .. } if !self.shows(&chat) => vec![],
-            AppEvent::Messages { chat, messages, .. } => {
+            AppEvent::Messages {
+                chat,
+                messages,
+                older,
+                complete,
+            } => {
                 // The backend uses one event for a page and for a single new
-                // row; the protocol's `messages` replaces the whole history.
-                match self.opening.iter().position(|(_, asked)| *asked == chat) {
+                // row; the protocol's `messages` replaces the whole history. A
+                // page of one row can only be a whole chat.
+                let page = !older && (complete || messages.len() != 1);
+                let asked = self.opening.iter().position(|(_, asked)| *asked == chat);
+                match asked.filter(|_| page) {
                     Some(at) => {
                         let (id, _) = self.opening.remove(at);
                         let messages = messages.iter().map(message).collect();

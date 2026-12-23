@@ -1,8 +1,8 @@
 # Contrato da bridge, versão 1
 
 Interna a um processo: não é API para outros programas. Assinaturas, códigos,
-limites e regras de posse estão em [`zapfast_bridge.h`](zapfast_bridge.h), que
-um teste compara com o código. Aqui ficam as mensagens e o ciclo de vida.
+limites e regras de posse estão em [`zapfast_bridge.h`](zapfast_bridge.h); um
+teste compara suas constantes com o código. Aqui ficam as mensagens e o ciclo de vida.
 
 ## Mensagens
 

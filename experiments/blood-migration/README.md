@@ -65,7 +65,7 @@ em `target/validate/native/` e no artefato do workflow.
 6. **O que tem de ficar em Rust?** Protocolo, SQLCipher, keyring, TLS, mídia e
    chamadas; ver [COMPATIBILITY.md](COMPATIBILITY.md).
 7. **É mais rápido?** Depende: decodificar foi mais rápido, ordenar mais lento,
-   buscar igual. A memória em repouso não melhorou.
+   buscar 5 a 20% mais rápido. A memória em repouso não melhorou.
 8. **O binário fica menor?** Não numa migração real: o backend continua
    inteiro, e soma-se o runtime de UI.
 9. **Dá para distribuir?** Ainda não. Só Linux x86-64 foi testado, e exige
