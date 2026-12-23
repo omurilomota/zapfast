@@ -105,6 +105,9 @@ conta de verdade.
 
 ## Próximo passo
 
+A [comparação com Rust e Odin](../odin-migration/README.md) recomenda encerrar a
+migração. Só se ela for retomada:
+
 Exercitar um envio aceito pelo `Backend` real, contra um servidor de teste local
 ou, com autorização explícita, uma conta descartável. É o único trecho do fluxo
 que ainda depende do substituto. Falta também um evento para o estado da ligação:
