@@ -553,14 +553,10 @@ fn ffi() {
 /// it into triangles, which only egui does on the CPU, is told apart.
 fn frames() {
     let ctx = egui::Context::default();
-    let mut view = view::View {
-        store: Store {
-            chats: chats(1000),
-            messages: messages("hist", 0..20, 1, Delivery::Read, ""),
-        },
-        selected: "chat-0".to_owned(),
-        ..Default::default()
-    };
+    let mut view = view::View::default();
+    view.store.chats = chats(1000);
+    view.store.messages = messages("hist", 0..20, 1, Delivery::Read, "");
+    view.selected = "chat-0".to_owned();
     let (mut drawn, mut tessellated) = (Vec::new(), Vec::new());
     for n in 0..(WARM_UPS + ROUNDS) * 20 {
         let input = egui::RawInput {

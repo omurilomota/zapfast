@@ -45,7 +45,7 @@ tools() {
 # The worker is one library for all three, so its speed is not what differs.
 build_worker() {
   (cd "$blood_experiment/bridge/rust" &&
-    CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 cargo build --locked --release)
+    CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 cargo build -q --locked --release)
   mkdir -p "$blood_experiment/blood/zapfast_bridge/native"
   cp "$library" "$blood_experiment/blood/zapfast_bridge/native/"
 }
@@ -57,8 +57,8 @@ build_rust() {
   mkdir -p .cargo && cp "$root/../../Cargo.lock" .
   sed -n '/^\[patch.crates-io\]/,/^\[target/{/^\[target/!p}' "$root/../../Cargo.toml" >.cargo/config.toml
   cargo fmt --check
-  cargo clippy --release -- -D warnings
-  cargo build --release
+  cargo clippy -q --release -- -D warnings
+  cargo build -q --release
   cp target/release/bench "$bin/rust-bench"
   cp target/release/window "$bin/rust-window"
 }
