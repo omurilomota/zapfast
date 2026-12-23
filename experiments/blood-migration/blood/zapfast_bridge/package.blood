@@ -1,5 +1,6 @@
 /// Runs the `zapfast_poc` window over the Rust worker in `bridge/rust`. Build
-/// that library first (`cargo build --release`): it is linked statically.
+/// that library first: a manifest may only name paths inside its package, so
+/// `scripts/validate.sh rust-build` copies the static library to `native/`.
 Package {
     name: "zapfast_bridge"
     src: "src"
@@ -12,7 +13,7 @@ Package {
     ffi: Ffi {
         symbols: ["zfb_*"]
         linux: Link {
-            lib_dirs: ["../../bridge/rust/target/release"]
+            lib_dirs: ["native"]
             libs: ["zapfast_bridge", "gcc_s", "m"]
         }
     }

@@ -30,7 +30,11 @@ stage blood-build "blood clang cargo"
 run_rust-fmt() { cd "$root/bridge/rust" && cargo fmt --check; }
 run_rust-clippy() { cd "$root/bridge/rust" && cargo clippy $locked --all-targets -- -D warnings; }
 run_rust-test() { cd "$root/bridge/rust" && cargo test $locked; }
-run_rust-build() { cd "$root/bridge/rust" && cargo build $locked --release; }
+run_rust-build() {
+  cd "$root/bridge/rust" && cargo build $locked --release &&
+    mkdir -p "$root/blood/zapfast_bridge/native" &&
+    cp target/release/libzapfast_bridge.a "$root/blood/zapfast_bridge/native/"
+}
 run_c-smoke() {
   cc -std=c11 -Wall -Wextra -Werror -I "$root/bridge" "$root/bridge/c/smoke.c" \
     "$root/bridge/rust/target/release/libzapfast_bridge.a" -lpthread -ldl -lm -lgcc_s -o "$work/smoke" &&
