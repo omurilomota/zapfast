@@ -79,6 +79,9 @@ pub enum ErrorCode {
     EventTooLarge,
     /// The backend cannot do this now, for example while offline.
     Unavailable,
+    /// The backend took a message without saying what became of it. It may
+    /// have been sent, so sending it again could send it twice.
+    Unconfirmed,
     /// The worker stopped by panicking. No further events follow.
     WorkerFailed,
 }
@@ -100,6 +103,10 @@ pub enum Event {
     MessageUpdated {
         client_id: Option<String>,
         message: Message,
+    },
+    MessageDeleted {
+        chat: String,
+        id: String,
     },
     Error {
         code: ErrorCode,

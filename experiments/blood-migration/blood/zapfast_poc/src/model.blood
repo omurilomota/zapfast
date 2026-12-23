@@ -131,17 +131,17 @@ pub fn Store.send_text(mut s: Store, chat: str, text: str, id: str) fails { Send
 
 /// Stores a message, replacing the one that has its id or, for the first
 /// answer to a send, the local one under `client_id`. Delivery never goes
-/// backwards, so late or repeated updates are harmless.
+/// backwards, so late or repeated updates are harmless. A message of a chat
+/// that is not listed is dropped: that chat was removed or locked.
 pub fn Store.put_message(mut s: Store, client_id: Option<str>, move message: Message) {
+    let .Some(at) = s.find_chat(message.chat) else { return }
+    if message.timestamp >= s.chats[at].last_activity {
+        s.chats[at].last_activity = message.timestamp
+        s.chats[at].preview = message.text.clone()
+    }
     let found = s.find_message(message.id)
     if found is .None {
         if client_id is .Some(local) { found = s.find_message(local) }
-    }
-    if s.find_chat(message.chat) is .Some(ix) {
-        if message.timestamp >= s.chats[ix].last_activity {
-            s.chats[ix].last_activity = message.timestamp
-            s.chats[ix].preview = message.text.clone()
-        }
     }
     match found {
         .Some(ix) => {
@@ -162,6 +162,20 @@ pub fn Store.mark_failed(mut s: Store, id: str) {
     if s.find_message(id) is .Some(ix) {
         if s.messages[ix].delivery is .Sending { s.messages[ix].delivery = .Failed }
     }
+}
+
+/// Replaces the whole list. It is the authority on what may be kept, so the
+/// messages of every chat it leaves out go too.
+pub fn Store.put_snapshot(mut s: Store, move chats: Vec<Chat>) {
+    s.chats = move chats
+    let held = std.mem.take(mut s.messages)
+    for m in move held {
+        if s.find_chat(m.chat) is .Some(_) { s.messages.push(move m) }
+    }
+}
+
+pub fn Store.remove_message(mut s: Store, chat: str, id: str) {
+    s.messages.retain { m => m.chat != chat || m.id != id }
 }
 
 pub fn Store.put_chat(mut s: Store, move chat: Chat) {

@@ -129,16 +129,24 @@ pub fn apply(mut s: State, move envelope: protocol.EventEnvelope) {
     match move envelope.event {
         .Ready => s.link = .Ready
         .Snapshot { chats } => {
-            s.store.chats = chats
+            s.store.put_snapshot(chats)
             if s.selected is .Some(id) {
-                if s.store.find_chat(id) is .None { s.selected = .None }
+                if s.store.find_chat(id) is .None {
+                    s.selected = .None
+                    // Written for a chat that may no longer be seen.
+                    s.draft = ""
+                }
             }
         }
         .ChatUpdated { chat } => s.store.put_chat(chat)
         .Messages { chat, messages } => s.store.put_history(chat, messages)
         .MessageUpdated { client_id, message } => s.store.put_message(client_id, message)
+        .MessageDeleted { chat, id } => s.store.remove_message(chat, id)
         .Error { code } => {
-            if command_id is .Some(id) { s.store.mark_failed(local_id(id)) }
+            // An unconfirmed message may have gone out, so it is not "Not sent".
+            if !(code is .Unconfirmed) {
+                if command_id is .Some(id) { s.store.mark_failed(local_id(id)) }
+            }
             if code is .WorkerFailed { s.link = .Closed }
             s.notice = .Some(error_text(code))
         }
@@ -161,6 +169,7 @@ fn error_text(code: protocol.ErrorCode) -> str {
         .TextTooLong => "The message is too long."
         .EventTooLarge => "The backend's answer was too large."
         .Unavailable => "Not available while offline."
+        .Unconfirmed => "The backend did not confirm the message. It may have been sent."
         .WorkerFailed => "The backend stopped unexpectedly."
     }
 }
@@ -187,7 +196,7 @@ fn link_label(link: Link) -> str {
     match link {
         .Offline => "Demo data"
         .Connecting => "Connecting"
-        .Ready => "Connected (synthetic)"
+        .Ready => "Backend ready"
         .Closed => "Disconnected"
     }
 }

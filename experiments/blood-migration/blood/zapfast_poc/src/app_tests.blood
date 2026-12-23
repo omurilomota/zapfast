@@ -180,8 +180,70 @@ test "a refused command marks its message, and a dead worker closes the link" {
     assert s.link == .Closed
 }
 
-test "a snapshot without the open chat closes it" {
+fn event(move e: protocol.Event) -> protocol.EventEnvelope {
+    protocol.EventEnvelope { v: 1, command_id: .None, event: move e }
+}
+
+fn alice_history() -> Vec<model.Message> {
+    [
+        model.Message { id: "h1", chat: "demo-alice", sender: "Alice Example", text: "secret one", timestamp: 1700000400 },
+        model.Message { id: "h2", chat: "demo-alice", from_me: true, text: "secret two", timestamp: 1700000401 },
+    ]
+}
+
+test "locking the open chat erases the history already loaded" {
     let s = fixture()
-    apply(mut s, protocol.EventEnvelope { v: 1, command_id: .None, event: .Snapshot { chats: [] } })
-    assert s.selected is .None && s.store.chats.is_empty()
+    s.link = .Ready
+    let c = open(980.0)
+    apply(mut s, event(.Messages { chat: "demo-alice", messages: alice_history() }))
+    c.send(mut s, .DraftChanged("secret three"))
+    c.send(mut s, .Send)
+    c.send(mut s, .DraftChanged("secret draft"))
+    let shown = body().child("chat").child("messages").child("h1")
+    assert c.shows(shown) && s.store.messages_in("demo-alice").len() == 3
+
+    // The backend tells of a lock with a list that no longer has the chat.
+    let rest: Vec<model.Chat> = []
+    for chat in s.store.chats { if chat.id != "demo-alice" { rest.push(chat.clone()) } }
+    apply(mut s, event(.Snapshot { chats: rest }))
+    c.step(s)
+    assert s.selected is .None && s.draft == ""
+    assert !c.shows(shown) && !c.shows(chat_row("demo-alice"))
+
+    // Answers that were already on their way must not bring it back.
+    apply(mut s, event(.Messages { chat: "demo-alice", messages: alice_history() }))
+    apply(mut s, event(.MessageUpdated { client_id: .Some("local-1"), message: model.Message { id: "h3", chat: "demo-alice", text: "secret three" } }))
+    for m in s.store.messages { assert m.chat != "demo-alice" && !m.text.contains("secret") }
+    for chat in s.store.chats { assert !chat.preview.contains("secret") }
+    // The other chats keep theirs.
+    assert s.store.messages_in("demo-team").len() == 1 && s.store.messages_in("demo-bob").len() == 1
+
+    // Unlocked again, it starts empty.
+    apply(mut s, event(.ChatUpdated { chat: model.Chat { id: "demo-alice", name: "Alice Example" } }))
+    assert s.store.messages_in("demo-alice").is_empty()
+}
+
+test "an empty list, as after unlinking, leaves nothing behind" {
+    let s = fixture()
+    apply(mut s, event(.Snapshot { chats: [] }))
+    assert s.selected is .None && s.store.chats.is_empty() && s.store.messages.is_empty()
+}
+
+test "a deleted message goes, and only from its own chat" {
+    let s = fixture()
+    apply(mut s, event(.MessageDeleted { chat: "demo-bob", id: "m1" }))
+    assert s.store.messages_in("demo-alice").len() == 2
+    apply(mut s, event(.MessageDeleted { chat: "demo-alice", id: "m1" }))
+    assert s.store.messages_in("demo-alice").len() == 1
+}
+
+test "an unconfirmed message is not called unsent" {
+    let s = fixture()
+    s.link = .Ready
+    let c = open(980.0)
+    s.draft = "x"
+    c.send(mut s, .Send)
+    apply(mut s, protocol.EventEnvelope { v: 1, command_id: .Some(1), event: .Error { code: .Unconfirmed } })
+    let .Some(ix) = s.store.find_message("local-1") else { assert false; return }
+    assert s.store.messages[ix].delivery is .Sending && s.notice is .Some(_) && !s.is_waiting()
 }
