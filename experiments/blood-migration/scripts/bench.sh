@@ -21,6 +21,9 @@ export DISPLAY=:98
 unset WAYLAND_DISPLAY
 sleep 1
 
+# Times any thread of a process went to sleep.
+sleeps() { cat /proc/"$1"/task/*/status | awk '/^voluntary_ctxt_switches/ {n += $2} END {print n}'; }
+
 # Start-up is from exec to a visible window, not to its first frame.
 window() { # label command...
   local label=$1 took=() app from pid
@@ -37,16 +40,20 @@ window() { # label command...
     [[ "$run" = 10 ]] || { kill $app; wait $app 2>/dev/null || true; sleep 0.3; }
   done
   sleep 5
-  local before after
+  local before after slept woken
   before=$(awk '{print $14 + $15}' /proc/$app/stat)
-  sleep 10
+  slept=$(sleeps $app)
+  sleep 30
   after=$(awk '{print $14 + $15}' /proc/$app/stat)
+  woken=$(sleeps $app)
   mapfile -t took < <(printf '%s\n' "${took[@]}" | sort -n)
   echo "$label startup_ms median=${took[4]} min=${took[0]} max=${took[9]} runs=10"
-  echo "$label idle $(awk '/^(Rss|Pss):/ {printf "%s_kib=%s ", tolower(substr($1, 1, 3)), $2}' /proc/$app/smaps_rollup)cpu_percent=$(echo "scale=2; ($after - $before) * 100 / $(getconf CLK_TCK) / 10" | bc)"
+  echo "$label idle $(awk '/^(Rss|Pss):/ {printf "%s_kib=%s ", tolower(substr($1, 1, 3)), $2}' /proc/$app/smaps_rollup)cpu_percent=$(echo "scale=2; ($after - $before) * 100 / $(getconf CLK_TCK) / 30" | bc) wakeups_per_second=$(echo "scale=1; ($woken - $slept) / 30" | bc)"
   echo "$label binary_bytes=$(stat -Lc %s "$1")"
   kill $app
   wait $app 2>/dev/null || true
 }
 window blood "$work/zapfast-bridge"
+# The same window without a worker to poll.
+window blood-alone "$work/zapfast-poc"
 [[ -z "${ZAPFAST:-}" ]] || window zapfast "$ZAPFAST" --demo --demo-size 980x620

@@ -111,7 +111,7 @@ use_window() { # name command...
   rm -rf "$shots" && mkdir -p "$shots"
   Xvfb :97 -screen 0 1100x720x24 -nolisten tcp >"$shots/xvfb.log" 2>&1 &
   local display=$!
-  trap 'kill $app $display 2>/dev/null' RETURN
+  trap 'kill $app $display 2>/dev/null; trap - RETURN' RETURN
   export DISPLAY=:97
   unset WAYLAND_DISPLAY
   sleep 1
