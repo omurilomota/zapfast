@@ -46,7 +46,7 @@ jobs:
         if: always()
         run: |
           cd experiments/blood-migration/target/validate
-          (cat native/*.log; ls -l native /usr/local/lib /usr/local/include/webgpu; ldd zapfast-bridge | head -40) > /tmp/d.txt 2>&1
+          (cat native/app.log; ldd zapfast-bridge | head -40) > /tmp/d.txt 2>&1
           t=$(tail -c 3500 /tmp/d.txt); echo "::notice title=diag::${t//$'\n'/%0A}"
           for n in 1-open 2-sent; do
             convert native/$n.png -colors 24 -depth 8 -define png:compression-level=9 /tmp/$n.png

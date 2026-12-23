@@ -18,9 +18,9 @@ test "events decode from the documented wire form" {
 
 test "malformed events and other versions are told apart" {
     for text in ["", "{", "[]", "{\"v\":1}", "{\"v\":1,\"command_id\":null,\"event\":{\"type\":\"surprise\"}}"] {
-        let bad = try { let _ = decode_event(text)?; false } catch { DecodeError.Malformed => true, _ => false }
+        let bad = try { let _ = decode_event(text)?; false } catch { DecodeError.Malformed => true, DecodeError.OtherVersion => false }
         assert bad
     }
-    let newer = try { let _ = decode_event("{\"v\":2,\"anything\":[]}")?; false } catch { DecodeError.OtherVersion => true, _ => false }
+    let newer = try { let _ = decode_event("{\"v\":2,\"anything\":[]}")?; false } catch { DecodeError.OtherVersion => true, DecodeError.Malformed => false }
     assert newer
 }

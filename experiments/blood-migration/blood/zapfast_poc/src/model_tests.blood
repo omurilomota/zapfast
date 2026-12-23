@@ -85,9 +85,9 @@ test "send_text moves the chat up and updates its preview and activity" {
 
 test "send_text refuses invalid sends and changes nothing" {
     let s = sample()
-    let unknown = try { s.send_text("missing", "x", "l")?; false } catch { SendError.UnknownChat => true, _ => false }
-    let channel = try { s.send_text("news", "x", "l")?; false } catch { SendError.ReadOnlyChat => true, _ => false }
-    let blank = try { s.send_text("bob", " \n", "l")?; false } catch { SendError.EmptyText => true, _ => false }
+    let unknown = try { s.send_text("missing", "x", "l")?; false } catch { SendError.UnknownChat => true, SendError.ReadOnlyChat => false, SendError.EmptyText => false }
+    let channel = try { s.send_text("news", "x", "l")?; false } catch { SendError.ReadOnlyChat => true, SendError.UnknownChat => false, SendError.EmptyText => false }
+    let blank = try { s.send_text("bob", " \n", "l")?; false } catch { SendError.EmptyText => true, SendError.UnknownChat => false, SendError.ReadOnlyChat => false }
     assert unknown && channel && blank
     assert s.messages.is_empty()
     assert s.chats == sample().chats

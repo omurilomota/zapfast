@@ -53,10 +53,27 @@ run_blood-version() { blood --version | tee /dev/stderr | grep -q "^blood $blood
 run_blood-fetch() { cd "$root/blood" && blood pkg fetch; }
 run_blood-load() { cd "$root/blood" && blood load .; }
 run_blood-check() { cd "$root/blood" && blood check; }
-run_blood-test() { cd "$root/blood" && blood test; }
 run_blood-lint() { cd "$root/blood" && blood lint zapfast_poc && blood lint zapfast_bridge; }
+
+# Blood 0.0.19 cannot compile `ui`'s Linux window when `ui` is a fetched
+# dependency (anomalyco/blood#229). It can when `ui` is a workspace member, as
+# in Blood's own examples, so tests and programs are built in a scratch
+# workspace holding the unmodified packages that `blood pkg fetch` verified.
+workspace() {
+  rm -rf "$work/ws" && mkdir -p "$work/ws" && cp -r "$root/blood/zapfast_poc" "$root/blood/zapfast_bridge" "$work/ws" || return 1
+  sed -i 's/, source: \.Blood//' "$work/ws"/zapfast_*/package.blood
+  local hash path members='"zapfast_poc", "zapfast_bridge"'
+  while read -r hash path; do
+    mkdir -p "$work/ws/$path" && cp -r "$root/blood/.blood/pkgs/$hash/." "$work/ws/$path" || return 1
+    members+=", \"$path\""
+  done < <(sed -n 's/^ *hash: "blake3:\(.*\)"/\1/p; s/^ *path: "\(.*\)"/\1/p' "$root/blood/package.lock" | paste -d' ' - - | sort -k2)
+  echo "Workspace { members: [$members] }" >"$work/ws/workspace.blood"
+  cat "$work/ws/workspace.blood"
+  cd "$work/ws"
+}
+run_blood-test() { workspace && blood test zapfast_poc && blood test zapfast_bridge; }
 run_blood-build() {
-  cd "$root/blood" &&
+  workspace &&
     blood build zapfast_poc.main -o "$work/zapfast-poc" &&
     blood build zapfast_bridge.main -o "$work/zapfast-bridge" &&
     ls -l "$work/zapfast-poc" "$work/zapfast-bridge"
