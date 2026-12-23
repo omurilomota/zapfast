@@ -1,0 +1,113 @@
+/// Timings that `bridge/rust/examples/bench.rs` repeats in Rust: the same
+/// worker, payloads and algorithm. One line each: samples, median, p95, p99.
+namespace zapfast_bridge.bench
+
+fn report(name: str, per: u64, move took: Vec<u64>) needs { std.sys.Stdio } {
+    took.sort()
+    let n = took.len()
+    let median = took[(n * 50 + 99) / 100 - 1]
+    let p95 = took[(n * 95 + 99) / 100 - 1]
+    let p99 = took[(n * 99 + 99) / 100 - 1]
+    std.sys.Stdio.println("blood $name samples=$n median_ns=${median / per} p95_ns=${p95 / per} p99_ns=${p99 / per}")
+}
+
+/// Sends `refresh` and spins until its decoded answer is here.
+fn refresh(b: zapfast_bridge.Bridge, id: u64) -> u64 needs { zapfast_bridge.Zfb } fails { zapfast_bridge.BridgeError } {
+    b.send(id, .Refresh)?
+    while true {
+        match b.poll()? {
+            .Event(envelope) => if envelope.command_id == .Some(id) { return id }
+            .Empty => {}
+            .Closed => { return 0 }
+        }
+    }
+    0
+}
+
+fn round_trips(name: str, config: str, samples: u64) needs { zapfast_bridge.Zfb, std.sys.Stdio } fails { zapfast_bridge.BridgeError } {
+    let b = zapfast_bridge.open(config)?
+    for id in 1..21u64 { let _ = refresh(b, id)? }
+    let took: Vec<u64> = []
+    for n in 0..samples {
+        let from = std.perf.now_ns()
+        let _ = refresh(b, 100 + n)?
+        took.push(std.perf.now_ns() - from)
+    }
+    b.close()?
+    report(name, 1, move took)
+}
+
+fn chats(count: u64) -> Vec<zapfast_poc.model.Chat> {
+    let rows: Vec<zapfast_poc.model.Chat> = []
+    for n in 0..count {
+        rows.push(zapfast_poc.model.Chat {
+            id: "demo-extra-$n"
+            name: "Synthetic $n"
+            last_activity: ((n * 7919) % count).to_i64()
+            unread: (n % 3).to_u32()
+            favorite: n % 7 == 0
+            preview: "Synthetic message 2 of 2"
+        })
+    }
+    rows
+}
+
+fn run() needs { zapfast_bridge.Zfb, std.sys.Stdio } fails { zapfast_bridge.BridgeError } {
+    let calls: Vec<u64> = []
+    for _ in 0..1000u64 {
+        let from = std.perf.now_ns()
+        for _ in 0..1000u64 { let _ = std.u32.black_box(zapfast_bridge.Zfb.abi_version()) }
+        calls.push(std.perf.now_ns() - from)
+    }
+    report("null_call", 1000, move calls)
+    round_trips("round_trip_5_chats", "", 5000)?
+    round_trips("round_trip_1000_chats", "{\"v\":1,\"extra_chats\":995}", 500)?
+
+    let json = std.json.encode(zapfast_poc.protocol.EventEnvelope { v: 1, command_id: .None, event: .Snapshot { chats: chats(1000) } })
+    let decoded: Vec<u64> = []
+    for _ in 0..500u64 {
+        let from = std.perf.now_ns()
+        let envelope = try { .Some(zapfast_poc.protocol.decode_event(json)?) } catch {
+            zapfast_poc.protocol.DecodeError.Malformed => Option<zapfast_poc.protocol.EventEnvelope>.None
+            zapfast_poc.protocol.DecodeError.OtherVersion => .None
+        }
+        decoded.push(std.perf.now_ns() - from)
+        assert envelope is .Some(_)
+    }
+    report("decode_1000_chats_${json.len}_bytes", 1, move decoded)
+
+    let store = zapfast_poc.model.Store { chats: chats(10000) }
+    let listed: Vec<u64> = []
+    let found: Vec<u64> = []
+    for _ in 0..200u64 {
+        let from = std.perf.now_ns()
+        let all = store.visible_chats(.All, "")
+        listed.push(std.perf.now_ns() - from)
+        assert all.len() == 10000
+        let again = std.perf.now_ns()
+        let some = store.visible_chats(.Unread, "SYNTHETIC 99")
+        found.push(std.perf.now_ns() - again)
+        assert some.len() == 72
+    }
+    report("list_10000_chats", 1, move listed)
+    report("search_10000_chats", 1, move found)
+
+    // No Rust counterpart: ZapFast draws with egui, and draws far more.
+    let s = zapfast_poc.State { link: .Ready, store: zapfast_poc.model.Store { chats: chats(1000) } }
+    let w = ui.Scene.open<zapfast_poc.Msg>(4096u64, 980.0, 620.0)
+    let sh = ui.FakeShell {}
+    let drawn: Vec<u64> = []
+    for _ in 0..200u64 {
+        w.invalidate()
+        let from = std.perf.now_ns()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, zapfast_poc.draw)
+        drawn.push(std.perf.now_ns() - from)
+    }
+    report("headless_frame_1000_chats", 1, move drawn)
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { zapfast_bridge.Zfb } {
+        try { run()?; 0 } catch { zapfast_bridge.BridgeError { .. } => 1 }
+    }
+}

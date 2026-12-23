@@ -157,6 +157,9 @@ annotate() { # title file
   done
 }
 
+# What the tools said they counted, so "passed" is not taken on trust.
+evidence() { grep -hE '^(test result: ok\. [1-9]|listed=|ok: )|^exit status' "$1" | sed 's/; [0-9]* ignored.*//' | paste -sd'|' | cut -c1-240; }
+
 if [ "${1:-}" = --list ]; then printf '%s\n' "${names[@]}"; exit 0; fi
 for asked in "$@"; do
   printf '%s\n' "${names[@]}" | grep -qx -- "$asked" || { echo "unknown stage: $asked" >&2; exit 64; }
@@ -184,7 +187,7 @@ for i in "${!names[@]}"; do
   status=${PIPESTATUS[0]}
   took=$(echo "$(date +%s.%N) - $start" | bc)
   if [ "$status" = 0 ]; then
-    summary+=("$(printf '%-16s passed   %7.1fs' "$name" "$took")")
+    summary+=("$(printf '%-16s passed   %7.1fs  %s' "$name" "$took" "$(evidence "$log")")")
   else
     failed=1
     summary+=("$(printf '%-16s FAILED (%s) %7.1fs' "$name" "$status" "$took")")

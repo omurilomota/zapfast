@@ -42,7 +42,7 @@ jobs:
           sudo unzip -q wgpu-linux-x86_64-release.zip 'include/*' 'lib/*' -d /usr/local && sudo ldconfig
           rm wgpu-linux-x86_64-release.zip
       - name: Validate
-        run: experiments/blood-migration/scripts/validate.sh rust-build blood-fetch blood-load blood-check blood-test blood-lint blood-build native-window
+        run: experiments/blood-migration/scripts/validate.sh $(experiments/blood-migration/scripts/validate.sh --list | grep -v backend-adapter)
       - name: DEV shots
         if: always()
         run: |
@@ -72,11 +72,35 @@ jobs:
           echo "::notice title=FMT::$(git diff . | gzip -9 | base64 -w0)"
       - name: Validate
         run: experiments/blood-migration/scripts/validate.sh backend-adapter
-      - name: DEV baseline
-        if: always()
+
+  devbench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Blood 0.0.19 and verify its checksum
         run: |
-          t() { s=$(date +%s); "$@" > /tmp/o.txt 2>&1; c=$?; o=$(grep -E '^test result|FAILED|panicked|^error' /tmp/o.txt | tail -25); echo "::notice title=baseline::$* exit=$c $(( $(date +%s)-s ))s%0A${o//$'\n'/%0A}"; }
-          t cargo fmt --all --check
-          t cargo test --locked --all-targets
-          t cargo build --locked --release
-          echo "::notice title=size::$(stat -c '%n %s' target/release/zapfast)"
+          curl -fsSLO https://github.com/anomalyco/blood/releases/download/v0.0.19/blood-0.0.19-linux-x86_64.tar.gz
+          echo "1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8  blood-0.0.19-linux-x86_64.tar.gz" | sha256sum -c
+          mkdir -p "$HOME/blood" && tar xzf blood-0.0.19-linux-x86_64.tar.gz -C "$HOME/blood"
+          rm blood-0.0.19-linux-x86_64.tar.gz
+          dirname "$(find "$HOME/blood" -name blood -type f | head -1)" >> "$GITHUB_PATH"
+      - name: Install the UI's native libraries
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends libwayland-dev libfreetype-dev libharfbuzz-dev \
+            libfontconfig-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-x11-dev mesa-vulkan-drivers \
+            xvfb xdotool imagemagick fonts-dejavu-core clang-19
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+          curl -fsSLO https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip
+          echo "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a  wgpu-linux-x86_64-release.zip" | sha256sum -c
+          sudo unzip -q wgpu-linux-x86_64-release.zip 'include/*' 'lib/*' -d /usr/local && sudo ldconfig
+          rm wgpu-linux-x86_64-release.zip
+      - run: |
+          sudo apt-get install -yq libgl1-mesa-dev libgl1-mesa-dri libasound2-dev libpipewire-0.3-dev clang libclang-dev cmake perl
+          experiments/blood-migration/scripts/validate.sh rust-build blood-fetch blood-build
+          experiments/blood-migration/scripts/bench.sh > /tmp/b1.txt 2>&1 || true
+          t=$(tail -c 3800 /tmp/b1.txt); echo "::notice title=bench::${t//$'\n'/%0A}"
+          cargo build --locked --release --features demo
+          ZAPFAST=$PWD/target/release/zapfast experiments/blood-migration/scripts/bench.sh > /tmp/b2.txt 2>&1 || true
+          t=$(tail -c 3800 /tmp/b2.txt); echo "::notice title=bench2::${t//$'\n'/%0A}"

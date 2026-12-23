@@ -255,7 +255,10 @@ fn chat(row: &model::Chat) -> Chat {
         last_activity: row.last_activity,
         unread: row.unread,
         favorite: row.favorite,
-        preview: row.last.as_ref().map_or_else(String::new, |last| last.summary.clone()),
+        preview: row
+            .last
+            .as_ref()
+            .map_or_else(String::new, |last| last.summary.clone()),
     }
 }
 

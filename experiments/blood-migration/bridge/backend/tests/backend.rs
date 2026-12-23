@@ -42,12 +42,12 @@ fn message(id: &str, text: &str, from_me: bool, status: Delivery) -> Message {
 fn next(bridge: u64) -> Value {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        let (mut buffer, mut len) = (0u64, 0usize);
+        let (mut buffer, mut len) = (0u64, 0u64);
         match unsafe { zfb_poll_event(bridge, &mut buffer, &mut len) } {
             0 => {
-                let mut bytes = vec![0u8; len];
+                let mut bytes = vec![0u8; len as usize];
                 assert_eq!(
-                    unsafe { zfb_buffer_copy(buffer, bytes.as_mut_ptr(), len) },
+                    unsafe { zfb_buffer_copy(buffer, bytes.as_mut_ptr(), bytes.len()) },
                     0
                 );
                 assert_eq!(zfb_buffer_free(buffer), 0);
@@ -175,7 +175,10 @@ fn the_real_runtime_starts_and_stops_behind_the_bridge() {
     let backend = Backend::spawn(dirs, Locale::default(), Waker::default());
     let bridge = zapfast_backend_bridge::start(backend).unwrap();
     assert_eq!(zfb_destroy(bridge), 0);
-    assert!(started.elapsed() < Duration::from_secs(4), "it was abandoned");
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "it was abandoned"
+    );
     assert_eq!(
         std::fs::read_dir(&root).unwrap().count(),
         0,
