@@ -187,9 +187,15 @@ mod tests {
     #[test]
     fn config_limits_are_enforced() {
         assert!(Config::default().is_valid());
-        let other_version = Config { v: 2, ..Config::default() };
+        let other_version = Config {
+            v: 2,
+            ..Config::default()
+        };
         assert!(!other_version.is_valid());
-        let oversized = Config { extra_chats: 20_001, ..Config::default() };
+        let oversized = Config {
+            extra_chats: 20_001,
+            ..Config::default()
+        };
         assert!(!oversized.is_valid());
         assert!(serde_json::from_str::<Config>(r#"{"v":1,"surprise":true}"#).is_err());
     }

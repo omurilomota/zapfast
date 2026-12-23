@@ -8,7 +8,7 @@ Package {
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
     ]
     batches: [
-        Batch { name: "zapfast_poc", include: ["src/*.blood"], exclude: ["src/*_tests.blood"] }
-        Batch { name: "tests", marks: [.Test], include: ["src/*_tests.blood"] }
+        Batch { name: "zapfast_poc", include: ["zapfast_poc/src/*.blood"], exclude: ["zapfast_poc/src/*_tests.blood"] }
+        Batch { name: "tests", marks: [.Test], include: ["zapfast_poc/src/*_tests.blood"] }
     ]
 }

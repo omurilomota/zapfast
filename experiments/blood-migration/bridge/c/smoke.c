@@ -1,5 +1,6 @@
 /* Drives the whole workflow through the public header alone. Exits non-zero at
  * the first broken expectation. */
+#define _POSIX_C_SOURCE 200809L
 #include "zapfast_bridge.h"
 
 #include <pthread.h>

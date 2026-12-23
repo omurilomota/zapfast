@@ -108,15 +108,27 @@ fn select_send_and_acknowledge() {
         panic!("expected the sent message");
     };
     assert_eq!(client_id.as_deref(), Some("local-1"));
-    assert_eq!((message.text.as_str(), message.delivery), ("olá 👋", Delivery::Sent));
+    assert_eq!(
+        (message.text.as_str(), message.delivery),
+        ("olá 👋", Delivery::Sent)
+    );
     let Event::ChatUpdated { chat } = bridge.next().event else {
         panic!("expected the updated chat");
     };
-    assert_eq!((chat.preview.as_str(), chat.last_activity), ("olá 👋", message.timestamp));
-    let Event::MessageUpdated { message: delivered, .. } = bridge.next().event else {
+    assert_eq!(
+        (chat.preview.as_str(), chat.last_activity),
+        ("olá 👋", message.timestamp)
+    );
+    let Event::MessageUpdated {
+        message: delivered, ..
+    } = bridge.next().event
+    else {
         panic!("expected the delivery");
     };
-    assert_eq!((delivered.id, delivered.delivery), (message.id, Delivery::Delivered));
+    assert_eq!(
+        (delivered.id, delivered.delivery),
+        (message.id, Delivery::Delivered)
+    );
 }
 
 #[test]
@@ -127,7 +139,11 @@ fn refused_commands_answer_with_an_error_event() {
         (2, send_text("missing", "x"), ErrorCode::UnknownChat),
         (3, send_text("demo-news", "x"), ErrorCode::ReadOnlyChat),
         (4, send_text("demo-bob", "  \n"), ErrorCode::EmptyText),
-        (5, send_text("demo-bob", &"x".repeat(65_537)), ErrorCode::TextTooLong),
+        (
+            5,
+            send_text("demo-bob", &"x".repeat(65_537)),
+            ErrorCode::TextTooLong,
+        ),
     ] {
         assert_eq!(bridge.send(id, command), ZFB_OK);
         let answer = bridge.next();
@@ -149,8 +165,14 @@ fn malformed_input_is_refused_without_reaching_the_worker() {
     ] {
         assert_eq!(bridge.send_raw(bytes), ZFB_ERR_PROTOCOL);
     }
-    assert_eq!(bridge.send_raw(&vec![b' '; MAX_COMMAND_BYTES + 1]), ZFB_ERR_TOO_LARGE);
-    assert_eq!(unsafe { zfb_send_command(bridge.0, std::ptr::null(), 3) }, ZFB_ERR_ARGUMENT);
+    assert_eq!(
+        bridge.send_raw(&vec![b' '; MAX_COMMAND_BYTES + 1]),
+        ZFB_ERR_TOO_LARGE
+    );
+    assert_eq!(
+        unsafe { zfb_send_command(bridge.0, std::ptr::null(), 3) },
+        ZFB_ERR_ARGUMENT
+    );
     assert_eq!(bridge.poll(), Err(ZFB_EMPTY));
 
     let mut id = 0;
@@ -180,7 +202,10 @@ fn stale_and_foreign_handles_are_refused() {
     assert_eq!(zfb_buffer_free(id), ZFB_ERR_HANDLE);
     drop(first);
     // Destroying took the unfreed buffer along.
-    assert_eq!(unsafe { zfb_buffer_copy(buffer, [0; 8].as_mut_ptr(), 8) }, ZFB_ERR_HANDLE);
+    assert_eq!(
+        unsafe { zfb_buffer_copy(buffer, [0; 8].as_mut_ptr(), 8) },
+        ZFB_ERR_HANDLE
+    );
     assert_eq!(zfb_destroy(id), ZFB_ERR_HANDLE);
     assert_eq!(zfb_shutdown(id), ZFB_ERR_HANDLE);
     assert_eq!(zfb_destroy(0), ZFB_ERR_HANDLE);
@@ -249,7 +274,10 @@ fn threads_can_send_poll_and_destroy_at_once() {
                     let raw = Handle(id);
                     while !gone.load(Ordering::Relaxed) {
                         let status = raw.send(1, Command::Refresh);
-                        assert!([ZFB_OK, ZFB_ERR_BUSY, ZFB_ERR_CLOSED, ZFB_ERR_HANDLE].contains(&status));
+                        assert!(
+                            [ZFB_OK, ZFB_ERR_BUSY, ZFB_ERR_CLOSED, ZFB_ERR_HANDLE]
+                                .contains(&status)
+                        );
                     }
                     std::mem::forget(raw);
                 });
@@ -260,7 +288,8 @@ fn threads_can_send_poll_and_destroy_at_once() {
                     while !gone.load(Ordering::Relaxed) {
                         if let Ok((buffer, len)) = raw.poll_raw() {
                             let mut bytes = vec![0; len as usize];
-                            let copied = unsafe { zfb_buffer_copy(buffer, bytes.as_mut_ptr(), bytes.len()) };
+                            let copied =
+                                unsafe { zfb_buffer_copy(buffer, bytes.as_mut_ptr(), bytes.len()) };
                             // Destroy may take the buffer at any point.
                             assert!([ZFB_OK, ZFB_ERR_HANDLE].contains(&copied));
                             zfb_buffer_free(buffer);

@@ -50,7 +50,11 @@ impl Registry {
 
     pub fn has_buffer_room(&self, owner: u64) -> bool {
         let buffers = lock(&self.buffers);
-        buffers.values().filter(|buffer| buffer.owner == owner).count() < MAX_BUFFERS
+        buffers
+            .values()
+            .filter(|buffer| buffer.owner == owner)
+            .count()
+            < MAX_BUFFERS
     }
 
     /// Keeps `bytes` until freed. `None` when `owner` was destroyed meanwhile,
@@ -68,7 +72,9 @@ impl Registry {
     }
 
     pub fn buffer(&self, id: u64) -> Option<Arc<[u8]>> {
-        lock(&self.buffers).get(&id).map(|buffer| buffer.bytes.clone())
+        lock(&self.buffers)
+            .get(&id)
+            .map(|buffer| buffer.bytes.clone())
     }
 
     pub fn free_buffer(&self, id: u64) -> bool {

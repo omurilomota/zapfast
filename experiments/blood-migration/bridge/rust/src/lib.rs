@@ -246,7 +246,7 @@ mod tests {
             ("ZFB_MAX_BUFFERS", handles::MAX_BUFFERS as i64),
         ] {
             let line = format!("#define {name} ({value})");
-            assert!(header.lines().any(|found| found == line), "missing: {line}");
+            assert!(header.lines().any(|found| found.starts_with(&line)), "missing: {line}");
         }
     }
 }

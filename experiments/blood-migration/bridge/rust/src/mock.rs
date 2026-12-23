@@ -62,7 +62,14 @@ pub async fn run(config: Config, mut io: Io) {
 impl Mock {
     fn new(config: &Config) -> Self {
         let mut chats = vec![
-            chat("demo-alice", "Alice Example", ChatKind::Direct, 300, 2, true),
+            chat(
+                "demo-alice",
+                "Alice Example",
+                ChatKind::Direct,
+                300,
+                2,
+                true,
+            ),
             chat("demo-team", "Team Project", ChatKind::Group, 200, 5, false),
             chat("demo-bob", "Bob Example", ChatKind::Direct, 100, 0, false),
             chat("demo-news", "City News", ChatKind::Channel, 50, 0, false),
@@ -72,7 +79,11 @@ impl Mock {
             chats.push(chat(
                 &format!("demo-extra-{n}"),
                 &format!("Synthetic {n}"),
-                if n % 4 == 0 { ChatKind::Group } else { ChatKind::Direct },
+                if n % 4 == 0 {
+                    ChatKind::Group
+                } else {
+                    ChatKind::Direct
+                },
                 -1 - i64::from(n),
                 n % 3,
                 n % 7 == 0,
@@ -90,7 +101,11 @@ impl Mock {
                         id: format!("mock-{next_id}"),
                         chat: chat.id.clone(),
                         from_me,
-                        sender: if from_me { "You".to_owned() } else { chat.name.clone() },
+                        sender: if from_me {
+                            "You".to_owned()
+                        } else {
+                            chat.name.clone()
+                        },
                         text: format!("Synthetic message {} of {count}", n + 1),
                         timestamp: chat.last_activity - i64::from(count - 1 - n),
                         delivery: Delivery::Read,

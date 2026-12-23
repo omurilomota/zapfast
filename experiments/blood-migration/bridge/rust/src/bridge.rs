@@ -145,10 +145,12 @@ impl Bridge {
         if *self.shutdown.borrow() {
             return Err(SendError::Closed);
         }
-        self.commands.try_send(command).map_err(|error| match error {
-            mpsc::error::TrySendError::Full(_) => SendError::Busy,
-            mpsc::error::TrySendError::Closed(_) => SendError::Closed,
-        })
+        self.commands
+            .try_send(command)
+            .map_err(|error| match error {
+                mpsc::error::TrySendError::Full(_) => SendError::Busy,
+                mpsc::error::TrySendError::Closed(_) => SendError::Closed,
+            })
     }
 
     /// Takes the next event without waiting.
@@ -204,7 +206,11 @@ mod tests {
         loop {
             match bridge.poll() {
                 Polled::Event(bytes) => {
-                    seen.push(serde_json::from_slice::<EventEnvelope>(&bytes).unwrap().event);
+                    seen.push(
+                        serde_json::from_slice::<EventEnvelope>(&bytes)
+                            .unwrap()
+                            .event,
+                    );
                 }
                 Polled::Closed => return seen,
                 Polled::Empty => {
@@ -228,10 +234,11 @@ mod tests {
 
     #[test]
     fn a_worker_blocked_on_a_full_event_queue_still_stops() {
-        let bridge = Bridge::start(|mut io| async move {
-            while io.events.send(None, Event::Ready).await {}
-        })
-        .unwrap();
+        let bridge =
+            Bridge::start(
+                |mut io| async move { while io.events.send(None, Event::Ready).await {} },
+            )
+            .unwrap();
         std::thread::sleep(Duration::from_millis(50));
         let started = Instant::now();
         assert!(bridge.join());
@@ -241,7 +248,14 @@ mod tests {
 
     #[test]
     fn a_full_command_queue_reports_busy_instead_of_blocking() {
-        let bridge = Bridge::start(|mut io| async move { io.events.stopping().await }).unwrap();
+        let bridge = Bridge::start(|io| async move {
+            let Io {
+                commands: _unread,
+                mut events,
+            } = io;
+            events.stopping().await
+        })
+        .unwrap();
         for id in 0..COMMAND_QUEUE as u64 {
             assert_eq!(bridge.send(command(id)), Ok(()));
         }
