@@ -3,11 +3,6 @@
 name: Blood migration experiment
 
 on:
-  push:
-    branches: ["arena/**"]
-    paths:
-      - "experiments/blood-migration/**"
-      - ".github/workflows/blood-migration.yml"
   pull_request:
     paths:
       - "experiments/blood-migration/**"
@@ -17,8 +12,12 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: blood-migration-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  validate:
+  blood:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -41,26 +40,22 @@ jobs:
           echo "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a  wgpu-linux-x86_64-release.zip" | sha256sum -c
           sudo unzip -q wgpu-linux-x86_64-release.zip 'include/*' 'lib/*' -d /usr/local && sudo ldconfig
           rm wgpu-linux-x86_64-release.zip
+      # Every stage but the one that builds the whole application, below.
       - name: Validate
-        run: experiments/blood-migration/scripts/validate.sh $(experiments/blood-migration/scripts/validate.sh --list | grep -v backend-adapter)
-      - name: DEV shots
-        if: always()
         run: |
-          cd experiments/blood-migration/target/validate
-          (tail -n 5 blood-test.log blood-check.log blood-load.log blood-lint.log) > /tmp/d.txt 2>&1
-          t=$(tail -c 3500 /tmp/d.txt); echo "::notice title=diag::${t//$'\n'/%0A}"
-          for n in 1-open 2-sent; do
-            convert native/$n.png -quality 55 /tmp/$n.webp
-            b=$(base64 -w0 /tmp/$n.webp); i=0; echo "$n ${#b}"
-            while [ -n "${b:$((i*4000)):4000}" ]; do
-              k=(notice warning error); echo "::${k[$((i%3))]} title=SHOT-$n-$i::${b:$((i*4000)):4000}"; i=$((i+1))
-            done
-          done
-          true
+          cd experiments/blood-migration
+          scripts/validate.sh $(scripts/validate.sh --list | grep -vx backend-adapter)
+      # Synthetic chats only. Screenshots never enter the repository.
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: native-window
+          path: experiments/blood-migration/target/validate/native/*.png
+          if-no-files-found: ignore
 
-  application:
+  backend-adapter:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - run: |
@@ -68,33 +63,3 @@ jobs:
           sudo apt-get install -yq libxkbcommon-dev libwayland-dev libgl1-mesa-dev libasound2-dev libpipewire-0.3-dev clang libclang-dev cmake perl
       - name: Validate
         run: experiments/blood-migration/scripts/validate.sh backend-adapter
-
-  devbench:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install Blood 0.0.19 and verify its checksum
-        run: |
-          curl -fsSLO https://github.com/anomalyco/blood/releases/download/v0.0.19/blood-0.0.19-linux-x86_64.tar.gz
-          echo "1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8  blood-0.0.19-linux-x86_64.tar.gz" | sha256sum -c
-          mkdir -p "$HOME/blood" && tar xzf blood-0.0.19-linux-x86_64.tar.gz -C "$HOME/blood"
-          rm blood-0.0.19-linux-x86_64.tar.gz
-          dirname "$(find "$HOME/blood" -name blood -type f | head -1)" >> "$GITHUB_PATH"
-      - name: Install the UI's native libraries
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends libwayland-dev libfreetype-dev libharfbuzz-dev \
-            libfontconfig-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-x11-dev mesa-vulkan-drivers \
-            xvfb xdotool imagemagick fonts-dejavu-core clang-19 libclang-rt-19-dev
-          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
-          curl -fsSLO https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip
-          echo "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a  wgpu-linux-x86_64-release.zip" | sha256sum -c
-          sudo unzip -q wgpu-linux-x86_64-release.zip 'include/*' 'lib/*' -d /usr/local && sudo ldconfig
-          rm wgpu-linux-x86_64-release.zip
-      - run: |
-          sudo apt-get install -yq libgl1-mesa-dev libgl1-mesa-dri libasound2-dev libpipewire-0.3-dev clang libclang-dev cmake perl
-          experiments/blood-migration/scripts/validate.sh rust-build blood-fetch blood-build
-          cargo build --locked --release --features demo
-          ZAPFAST=$PWD/target/release/zapfast experiments/blood-migration/scripts/bench.sh > /tmp/b2.txt 2>&1 || true
-          t=$(tail -c 3800 /tmp/b2.txt); echo "::notice title=bench2::${t//$'\n'/%0A}"

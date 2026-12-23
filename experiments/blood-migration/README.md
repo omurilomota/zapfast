@@ -1,126 +1,97 @@
-# ZapFast → Blood — experimento de migração
+# ZapFast × Blood
 
-> **Status: Fase 0 (auditoria) concluída; Fase 1 (PoC desktop) escrita, mas
-> NÃO compilada nem executada nesta sandbox.** A única entrega validável
-> nesta sessão é a auditoria e o plano; o código Blood em
-> `blood/zapfast_poc/` só poderá ser aprovado depois de `blood test` /
-> `blood build` com a toolchain fixada abaixo. Não declare sucesso a partir
-> de uma janela aberta — e aqui nem janela houve.
+Experimento isolado: uma interface em [Blood](https://github.com/anomalyco/blood)
+0.0.19 sobre um worker em Rust, ligados por uma C ABI. Nada em `src/` foi
+alterado e o produto não depende de nada daqui. **0% do ZapFast foi migrado.**
 
-## Versões fixadas (reprodutibilidade)
+## O que funciona
 
-| Componente | Versão fixada | Evidência |
-|---|---|---|
-| ZapFast (este checkout) | `v0.22.1` + commit `010403fc964893f66a0ee3c8b28aa3360d9701ef` (2026-12-20) | `Cargo.toml:3` (`version = "0.22.1"`); `gh api` confirmou que o commit-base é posterior ao tag `v0.22.1` (2026-12-13). O experimento parte deste commit, não do tag. |
-| Blood | `v0.0.19` (2026-12-22) | `gh api repos/anomalyco/blood/releases/latest`; `releases/0.0.19.md` no clone de auditoria (`/tmp/blood-audit`, commit `06502eb`). Arquivo: `blood-0.0.19-linux-x86_64.tar.gz`, SHA-256 `1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8`. |
-| whatsapp-rust | rev `8d17998a49e08ffbc3d7ff24ba0df88819928572` | `Cargo.toml:96` (features: `sqlite-storage`, `tokio-*`, `voip`, `ring`). |
-| Rust toolchain do ZapFast | `1.98.0` (rustfmt + clippy) | `rust-toolchain.toml`. |
-
-A fonte de verdade da auditoria do Blood foi o **código-fonte clonado**
-(`git clone --depth 1 https://github.com/anomalyco/blood`), não a
-documentação isolada: assinaturas foram conferidas em `pkg/ui/*`,
-`pkg/ui/app/runner.blood`, `pkg/ui/desktop/*`, `pkg/bsqlite/README.md`
-e nos exemplos oficiais (`pkg/ui/examples/checklist.blood`).
-
-## Por que o PoC não foi compilado aqui (bloqueio comprovado)
-
-1. **Sem toolchain:** `blood`, `cargo` e `rustc` não existem na sandbox
-   (`which` vazio); só há `gcc` — sem `clang` (Blood Linux exige
-   Clang 16+ e, para janela nativa, wgpu-native v29 + Vulkan/Wayland).
-2. **Download bloqueado pelo allowlist da sandbox:** o release do Blood
-   redireciona para `release-assets.githubusercontent.com` /
-   `objects.githubusercontent.com`, fora dos hosts permitidos
-   (`github.com`, `codeload.github.com`, `api.github.com`, npm, PyPI).
-   `gh release download` e `curl -L` falharam com EOF/SSL (registrado em
-   `BASELINE.md`). Não foi tentado nenhum espelho não verificado.
-3. **Sem root** para `apt-get install clang`.
-
-Logo: **nenhum benchmark, nenhum `blood test` e nenhuma captura de tela
-podem ser reivindicados neste incremento.** O PoC foi escrito
-espelhando, função a função, o exemplo oficial `ui.checklist` (mesma
-assinatura de `ui.run`, `draw`/`on`, `v.col`/`v.row`/`v.text`/
-`v.button`/`v.field`, `ui.Theme.dark()/light()`, `ui.FieldSpec {}`),
-que é a única garantia disponível sem compilador.
-
-## Arquitetura decidida (após auditoria)
+| Peça | Estado |
+|---|---|
+| `blood/zapfast_poc` | Janela em Blood: navegação, lista, busca, filtros, histórico, envio, tema, estados vazios e de erro, layout estreito. Só dados inventados. |
+| `bridge/rust` + `zapfast_bridge.h` | C ABI com handles inteiros, filas limitadas, contenção de panics e um worker Tokio sintético. |
+| `blood/zapfast_bridge` | A mesma janela sobre o worker Rust, via FFI do Blood. |
+| `bridge/backend` | O `Backend` **real** do ZapFast atrás da mesma ABI, testado sem abrir conta. A janela ainda não o usa. |
+| `blood/zapfast_bench` + `scripts/bench.sh` | Medições; resultados em [BASELINE.md](BASELINE.md). |
 
 ```text
-                 ZAPFAST (Blood)
-                    |
-       UI (pkg/ui)  App State (Blood)   App Logic (Blood)
-                    |
-              Native Adapter (Blood, extern service)
-                    |
-                  C ABI  (bridge/ — contrato em bridge/CONTRACT.md)
-                    |
-             RUST INFRASTRUCTURE (sem alteração no produto)
-                    |
-       whatsapp-rust   SQLCipher (rusqlite)   mídia nativa / VOIP
+ Blood    zapfast_poc (estado, modelo, desenho)
+              │ outbox de comandos ↓        ↑ apply(evento)
+          zapfast_bridge (sync a cada volta, nunca espera)
+ ─────────────┼──── C ABI: bytes JSON + handles u64 ────────────
+ Rust     bridge/rust (filas limitadas, catch_unwind, Tokio)
+              ├── mock.rs: conversas inventadas        ← usado pela janela
+              └── bridge/backend → zapfast::Backend    ← testado, sem conta
+                       whatsapp-rust · SQLCipher · keyring · mídia · VOIP
 ```
 
-Princípios que a auditoria confirmou e que não podem ser afrouxados:
+Pela fronteira passam só `Chat`, `Message` e comandos de texto do
+[contrato](bridge/CONTRACT.md). Com o backend real, o id de uma conversa direta
+contém o número de telefone, então comandos e eventos não podem ir para logs.
+Ponteiros, protobuf, chaves, o endereço de quem não tem nome, textos de erro do
+backend e conversas trancadas não passam.
 
-- O protocolo **permanece** em `whatsapp-rust` (`AGENTS.md`: "Do not
-  reimplement pieces of it"). `pkg/proto` é apenas um codec genérico;
-  não é um substituto aprovado.
-- O arquivo permanece **SQLite + SQLCipher** com chave no keyring do SO
-  (`src/archive/encryption.rs`). `pkg/bsqlite` é um SQLite puro em Blood
-  **sem SQLCipher** — substituí-lo seria regressão de segurança.
-- Criptografia/TLS de Blood são pré-alfa e **não auditados**
-  (`releases/0.0.19.md`, `skills/blood/SKILL.md`): proibidos para dados
-  reais. O keyring de `pkg/ui/desktop` (`cred.blood`) só valida chaves/
-  segredos e só tem backend Darwin implementado — não substitui o
-  `keyring-core` multiplataforma.
-- A fronteira Blood↔Rust é **interna**: handles opacos, fila de eventos
-  (sem callbacks), `catch_unwind` no lado Rust, sem panics cruzando a
-  fronteira. Nenhuma API pública, servidor, MCP ou automação — regras
-  de `AGENTS.md` e da §9 do briefing.
+## Rodar
 
-Ver `AUDIT.md` (o que foi inspecionado) e `COMPATIBILITY.md` (matriz
-com classificação e evidência por componente).
+Linux x86-64 com a toolchain do [workflow](../../.github/workflows/blood-migration.yml),
+que instala tudo com SHA-256 fixado (Ubuntu 24.04):
 
-## O que foi implementado (Fase 1 — PoC, sintético)
+```sh
+experiments/blood-migration/scripts/validate.sh          # tudo
+experiments/blood-migration/scripts/validate.sh --list   # etapas
+experiments/blood-migration/target/validate/zapfast-bridge   # a janela
+```
 
-`blood/zapfast_poc/` — aplicação desktop **inteiramente em Blood**,
-com dados sintéticos (nenhuma conta, nenhum backend):
+O script sai com 0 só se tudo passou, 1 se algo falhou e 2 se algo não pôde
+rodar; nada é pulado em silêncio. `native-window` abre a janela real num
+display virtual, clica, digita, envia e sai pelo botão Quit. As capturas ficam
+em `target/validate/native/` e no artefato do workflow.
 
-- Janela nativa via `ui.run` (dark/light), navegação lateral
-  (Chats/Calls/Updates/Communities/Settings), lista de conversas
-  rolável (`v.scroll`), área de mensagens, composer (`v.field`),
-  botões, troca de tema, estado imutável por frame (`draw`/`on`).
-- Modelos puros em `src/model.blood`, mapeados de `src/model.rs`
-  (`Chat`, `Message`, `Delivery`, `ChatFilter`): filtro, contagem de
-  não lidas, envio de texto sintético, ordenação por atividade.
-- Testes: `model_tests.blood` (lógica pura) e `main_tests.blood`
-  (headless: `ui.Scene.open` + `ui.Window.headless(.Dark)` +
-  `step_with`/`dispatch_with`, no padrão de `pkg/ui/run_tests.blood`).
+## Avaliação
 
-## Critérios de aprovação por fase (objetivos)
+1. **Blood faz esta interface?** Sim, em escala de PoC, com janela e testes
+   headless. Seleção de texto entre mensagens, emoji, RTL, menus, mídia,
+   bandeja e leitor de tela não foram testados.
+2. **Blood chama Rust com segurança?** Sim. 7 testes Blood↔Rust e um programa
+   C sob ASan/UBSan. A biblioteca Rust em si não foi instrumentada.
+3. **Quanto custa a fronteira?** A chamada, cerca de 1 ns. O custo é o JSON:
+   0,7 ms para ir e voltar com 1000 conversas.
+4. **O backend real cabe atrás dela?** Sim, sem mudar `src/`. Compilou e
+   respondeu pela ABI; o runtime real sobe e para. O caminho com conta
+   (arquivo, keyring, rede) **não foi exercitado**.
+5. **O que falta no backend para isso?** Correlação: seus eventos não dizem a
+   que comando respondem, então o adaptador casa envios por conversa e texto.
+   Também seria preciso trocar polling por `Waker`.
+6. **O que tem de ficar em Rust?** Protocolo, SQLCipher, keyring, TLS, mídia e
+   chamadas; ver [COMPATIBILITY.md](COMPATIBILITY.md).
+7. **É mais rápido?** Depende: decodificar foi mais rápido, ordenar mais lento,
+   buscar igual. A memória em repouso não melhorou.
+8. **O binário fica menor?** Não numa migração real: o backend continua
+   inteiro, e soma-se o runtime de UI.
+9. **Dá para distribuir?** Ainda não. Só Linux x86-64 foi testado, e exige
+   `libwgpu_native.so`, Vulkan e CPU x86-64-v3. O ZapFast atende Linux, macOS e
+   Windows.
+10. **Vale migrar agora?** Não. É tecnicamente viável, mas o Blood é
+    pré-alfa, sem compatibilidade entre versões, e o ganho medido não paga
+    reescrever a interface. Vale manter o experimento e reavaliar.
 
-| Fase | Critério (falha = não avançar) |
-|---|---|
-| 0 | Versões fixadas + matriz com evidência + baseline de ambiente registrado. **Feita** (exceto benchmarks: sem toolchain — ver `BASELINE.md`). |
-| 1 | `blood test` e `blood build` verdes no 0.0.19; janela abre, navega, compõe e troca de tema; testes headless passam. **Pendente de compilação.** |
-| 2 | Bridge C-ABI: create/destroy, comando, evento, erro, cancelamento, encerramento limpo; testes de concorrência/memória sem vazamento. |
-| 3 | Lógica de aplicação (modelos, filtros, paginação, eventos) em Blood com testes de equivalência vs. Rust. |
-| 4 | Sessão manual real (parear, ler, enviar) sem perda de dados. Testes reais com WhatsApp **sempre manuais e autorizados**. |
-| 5 | Abrir `archive.db` existente sem perda, segredo exposto ou mudança incompatível. |
-| 6/7 | Paridade progressiva; distribuição Linux x86-64 primeiro. |
+## Limites do Blood 0.0.19 encontrados
 
-## Proporção migrada (contabilidade honesta)
+- `ui` como dependência externa não compila a janela Linux: o compilador proíbe
+  assembly inline em pacotes externos e o próprio `ui` usa
+  ([anomalyco/blood#229](https://github.com/anomalyco/blood/issues/229)).
+  `validate.sh` contorna montando um workspace temporário com os pacotes
+  verificados por `blood pkg fetch`, como nos exemplos oficiais. Com isso o C
+  do `ui` passa a ter a confiança de código local.
+- O renderer usa `#embed`, logo exige Clang 19, não os 16 do guia geral.
+- `lib_dirs` só aceita caminhos dentro do pacote; a biblioteca Rust é copiada
+  para `zapfast_bridge/native/`.
+- Toda mensagem do laço redesenha a janela. Consultar o worker por timer custou
+  13,6% de CPU em repouso; pela espera do próprio laço, 0,1% (runners diferentes).
+- `find_fold_from` ignora caixa só em ASCII; a busca usa `lower` para achar "É".
 
-Hoje: **0%** do produto. O PoC é código novo sintético, fora de
-`src/`; não conta como migração. Contabilizará-se apenas o que for
-substituído de fato no produto, medido por linhas/funcionalidades em
-`src/` removidas — nunca por "interface em Blood sobre Rust intacto".
+## Próximo passo
 
-## Próximo incremento técnico
-
-Com a toolchain instalada (Clang 19+ + wgpu-native v29 + dev packages
-Wayland/XCB/xkbcommon/FreeType/HarfBuzz/Fontconfig):
-
-1. `cd experiments/blood-migration/blood && blood load . && blood test zapfast_poc`
-2. Corrigir diagnósticos até `blood check`/`blood lint` limpos.
-3. `blood build zapfast_poc.main -o /tmp/zapfast-poc` e executar
-   manualmente (janela nativa, dados sintéticos).
-4. Só então: Fase 2 (bridge mínima, sem conta real).
+Dar um id de comando opcional aos eventos do `Backend`. É pequeno, útil também
+para testes do produto, e remove a parte frágil do adaptador antes de ligar a
+janela ao backend real. Testar com uma conta exige autorização explícita.

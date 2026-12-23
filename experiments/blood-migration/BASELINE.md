@@ -1,50 +1,55 @@
-# Baseline — Fase 0
+# Ambiente e medições
 
-## Ambiente desta sessão (2026-12-23)
+## Ambiente
 
-- Host: Linux x86_64 (`e2b.local`), 2 vCPU, 3,8 GiB RAM, glibc
-  desconhecida (não verificada — verificar com `ldd --version` ao
-  montar o ambiente).
-- Checkout: `/home/user/zapfast`, branch `arena/2d46270e-zapfast`,
-  HEAD `010403fc964893f66a0ee3c8b28aa3360d9701ef` (2026-12-20),
-  árvore limpa (`git status`).
-- **Ausentes:** `blood`, `cargo`, `rustc`, `clang`. Presentes: `git`,
-  `gh` 2.23.0, `python3` 3.11.2, `gcc`, `node`.
-- Permissão: sem root (`apt-get` falhou em lock do dpkg).
+O sandbox de desenvolvimento não alcança os servidores de release do GitHub, do
+Rust nem do Debian. Tudo aqui rodou em runners `ubuntu-24.04` do GitHub (4 vCPU,
+sem GPU) com Rust 1.98.0, Clang 19 e Blood 0.0.19 (`#5e13f0cd`).
 
-## O que foi medido / executado
+## ZapFast sem alterações
 
-| Item | Resultado |
-|---|---|
-| Versões oficiais | ZapFast `v0.22.1` (2026-12-13); Blood `v0.0.19` (2026-12-22) — via `gh api`. |
-| Clone de auditoria do Blood | `git clone --depth 1 https://github.com/anomalyco/blood /tmp/blood-audit` — OK, HEAD `06502eb`. |
-| Download do binário Blood 0.0.19 | **FALHOU** — `gh release download` e `curl -L` redirecionam para `release-assets.githubusercontent.com` / `objects.githubusercontent.com` (fora do allowlist da sandbox: EOF/SSL). |
-| `cargo test` / benchmarks do ZapFast | **Não executados** — sem `cargo`. Nenhum número é reivindicado. |
-| `blood test` / `blood build` do PoC | **Não executados** — sem toolchain. O PoC está **não validado**. |
+Commit `2e8076d`, cache vazio:
 
-## Comandos para reproduzir quando a toolchain existir
+| Comando | Saída | Duração |
+|---|---|---|
+| `cargo fmt --all --check` | 0 | 3 s |
+| `cargo test --locked --all-targets` | 0: 2920 passaram, 0 falharam, 25 ignorados | 1401 s |
+| `cargo build --locked --release` | 0 | 870 s |
 
-```sh
-# 1. Toolchain Blood 0.0.19 (Linux x86-64, Clang 19+)
-curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-sh install.sh   # instala em ~/.blood; verificar SHA-256 em SHA256SUMS.txt
-export PATH="$HOME/.blood/bin:$PATH" && blood --version   # deve ser 0.0.19
+## Mesmo trabalho em Rust e em Blood
 
-# 2. Renderer Linux (wgpu-native v29 + dev packages) — ver pkg/ui/README.md
-#    Sem isso, apenas testes headless rodam; ui.run retorna 2.
+`scripts/bench.sh`, commit `2d0c17b`, Intel Xeon 6975P-C. Mesmo worker, mesmos
+dados, mesmo algoritmo, builds de release. Em microssegundos:
 
-# 3. PoC (Fase 1)
-cd experiments/blood-migration/blood
-blood load .
-blood test zapfast_poc
-blood check zapfast_poc && blood lint zapfast_poc
-blood build zapfast_poc.main -o /tmp/zapfast-poc && /tmp/zapfast-poc
+| Trabalho | Amostras | Rust mediana / p95 / p99 | Blood mediana / p95 / p99 |
+|---|---|---|---|
+| Comando e resposta, 5 conversas | 5000 | 11,3 / 21,4 / 25,5 | 8,4 / 8,9 / 13,5 |
+| Comando e resposta, 1000 conversas | 500 | 1057 / 1074 / 1081 | 727 / 735 / 759 |
+| Decodificar 1000 conversas (148 kB) | 500 | 735 / 744 / 752 | 391 / 399 / 411 |
+| Ordenar 10 000 conversas | 200 | 212 / 222 / 228 | 502 / 510 / 517 |
+| Buscar em 10 000 conversas | 200 | 566 / 591 / 595 | 538 / 558 / 581 |
 
-# 4. Baseline do ZapFast original (mesma máquina)
-cargo test --quiet            # registrar duração e falhas pré-existentes
-# benchmarks ignorados: cargo test -- --ignored catch_up_bench history_write_bench
-```
+Uma chamada vazia pela ABI leva 1 ns ou menos dos dois lados. Um quadro headless
+da janela com 1000 conversas leva 1,4 ms em Blood (sem par em Rust).
 
-Registrar em cada execução: commit, versão do compilador, hardware,
-SO, comandos, mediana/p95 quando houver repetição, e limitações.
-Se Blood for inferior em alguma métrica, registrar também.
+- "Rust" é um cliente em Rust das mesmas funções C, não o ZapFast.
+- A diferença ao decodificar pode vir do formato: o serde guarda em buffer enums
+  com `tag` interno antes de decodificá-los. Não foi perfilado.
+- Outra execução, num EPYC 7763, deu números maiores e a mesma ordem.
+
+## Janelas
+
+Mesma máquina, Xvfb, renderização por software, 980×620, 10 aberturas:
+
+| | PoC em Blood | ZapFast `--demo` |
+|---|---|---|
+| Do exec à janela visível, mediana (mín–máx) | 26 ms (26–101) | 173 ms (159–1585) |
+| Memória em repouso (PSS) | 154 MB | 141 MB |
+| CPU em repouso, 10 s | 0,1% | 0,3% |
+| Binário | 2,2 MB + `libwgpu_native.so` (9,3 MB) | 89 MB |
+
+**Esta tabela não é comparação de desempenho.** O PoC faz uma fração do que o
+ZapFast faz, e cada um usa outro driver de software (Vulkan e OpenGL). Serve
+para mostrar que o PoC, mesmo pequeno, não gasta menos memória.
+
+Não medido: GPU real, FPS, listas longas na janela, Wayland, consumo com conta.
