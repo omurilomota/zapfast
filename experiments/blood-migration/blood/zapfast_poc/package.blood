@@ -1,15 +1,5 @@
-/// `zapfast_poc`: Phase 1 proof of concept for the ZapFast -> Blood
-/// migration experiment. Desktop UI in Blood over synthetic data only:
-/// no account, no backend, no WhatsApp traffic. Kept isolated under
-/// experiments/ so the production Rust application is untouched.
-///
-/// Build: blood load . (from experiments/blood-migration/blood)
-///        blood test zapfast_poc
-///        blood build zapfast_poc.main -o /tmp/zapfast-poc
-/// Requires the Blood 0.0.19 toolchain (pinned in
-/// experiments/blood-migration/README.md) and, for a native window on
-/// Linux, Clang 19+ with wgpu-native v29 + Wayland/XCB dev packages.
-/// Without a renderer, ui.run returns 2 and only headless tests run.
+/// The ZapFast window in Blood: model, messages, state and drawing. It has no
+/// native code of its own; `zapfast_bridge` connects it to Rust.
 Package {
     name: "zapfast_poc"
     src: "src"

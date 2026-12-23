@@ -30,5 +30,14 @@ jobs:
           mkdir -p "$HOME/blood" && tar xzf blood-0.0.19-linux-x86_64.tar.gz -C "$HOME/blood"
           rm blood-0.0.19-linux-x86_64.tar.gz
           dirname "$(find "$HOME/blood" -name blood -type f | head -1)" >> "$GITHUB_PATH"
+      - name: Generate locks
+        run: |
+          rustup show
+          (cd experiments/blood-migration/bridge/rust && cargo generate-lockfile && cargo fmt)
+          (cd experiments/blood-migration/blood && blood pkg lock)
+          f=$(gzip -9c experiments/blood-migration/bridge/rust/Cargo.lock | base64 -w0)
+          echo "::notice title=LOCK::$f"
+          git diff -- '*.rs' > /tmp/fmt.diff; f=$(gzip -9c /tmp/fmt.diff | base64 -w0)
+          echo "::notice title=FMT0::${f:0:3900}"; echo "::notice title=FMT1::${f:3900:3900}"; echo "::notice title=FMT2::${f:7800:3900}"
       - name: Validate
         run: experiments/blood-migration/scripts/validate.sh

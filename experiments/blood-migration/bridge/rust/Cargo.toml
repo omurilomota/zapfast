@@ -1,0 +1,25 @@
+# Experimental C ABI between a Blood UI and a Rust worker. Never a dependency
+# of the shipped application.
+[package]
+name = "zapfast-bridge"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+name = "zapfast_bridge"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", default-features = false, features = ["macros", "rt", "sync", "time"] }
+
+# The application's release profile aborts on panic, which would defeat the
+# containment at the ABI. This crate is its own workspace so it can unwind.
+[profile.release]
+panic = "unwind"
+strip = "debuginfo"
+
+[workspace]

@@ -1,0 +1,184 @@
+/// The window drawn and driven without a display: real layout, hit testing,
+/// focus and text input, with outlines for glyphs.
+namespace zapfast_poc
+
+struct Screen { w: ui.Scene<Msg>, sh: ui.FakeShell }
+
+fn open(width: f32) -> Screen {
+    let w = ui.Scene.open<Msg>(256u64, width, 620.0)
+    w.prefer(.Instant)
+    Screen { w, sh: ui.FakeShell {} }
+}
+
+fn Screen.step(mut c: Screen, s: State) {
+    let _ = c.w.step_with(s, mut c.sh, ui.OutlineText {}, draw)
+}
+
+fn Screen.send(mut c: Screen, mut s: State, move msg: Msg) {
+    ui.dispatch_with(mut c.w, mut s, move msg, draw, on_owned)
+    c.step(s)
+}
+
+fn Screen.shows(c: Screen, id: ui.Id) -> bool { c.w.slab.shown.find(id) is .Some(_) }
+
+/// Presses the middle of a control, as a mouse would.
+fn Screen.click(mut c: Screen, mut s: State, id: ui.Id) -> bool {
+    let .Some(row) = c.w.slab.shown.find(id) else { return false }
+    let r = c.w.slab.shown.presented[row]
+    let x = r.x + r.w / 2.0
+    let y = r.y + r.h / 2.0
+    c.w.input_with(mut s, ui.Input.Down { x, y }, draw, on_owned)
+    c.w.input_with(mut s, ui.Input.Up { x, y }, draw, on_owned)
+    c.step(s)
+    true
+}
+
+fn body() -> ui.Id { ui.key("root").child("body") }
+fn chat_row(id: str) -> ui.Id { body().child("list").child("chats").child(id) }
+fn composer() -> ui.Id { body().child("chat").child("composer") }
+
+test "the first frame shows rail, list, conversation and composer" {
+    let s = fixture()
+    let c = open(980.0)
+    c.step(s)
+    assert c.shows(body().child("rail").child("Chats"))
+    assert c.shows(body().child("list").child("search"))
+    assert c.shows(chat_row("demo-alice")) && c.shows(chat_row("demo-news"))
+    assert c.shows(body().child("chat").child("messages").child("m1"))
+    assert c.shows(composer().child("send"))
+}
+
+test "clicking a chat opens it and clears its unread count" {
+    let s = fixture()
+    let c = open(980.0)
+    c.step(s)
+    assert s.store.total_unread() == 8
+    assert c.click(mut s, chat_row("demo-team"))
+    assert s.selected == .Some("demo-team")
+    assert s.store.total_unread() == 3
+    assert c.shows(body().child("chat").child("messages").child("m3"))
+    assert !c.shows(body().child("chat").child("messages").child("m1"))
+}
+
+test "typing and pressing Enter sends, and the chat moves to the top" {
+    let s = fixture()
+    let c = open(980.0)
+    c.step(s)
+    assert c.click(mut s, chat_row("demo-bob"))
+    assert c.click(mut s, composer().child("draft"))
+    c.w.input_with(mut s, ui.Input.Commit { text: "hello", composed: false }, draw, on_owned)
+    c.step(s)
+    assert s.draft == "hello"
+    c.w.input_with(mut s, ui.Input.Key { key: .Enter }, draw, on_owned)
+    c.step(s)
+    assert s.draft == ""
+    assert c.shows(body().child("chat").child("messages").child("local-2"))
+    let rows = s.store.visible_chats(.All, "")
+    assert s.store.chats[rows[0]].id == "demo-bob" && s.store.chats[rows[0]].preview == "hello"
+}
+
+test "the Send button does nothing with a blank draft" {
+    let s = fixture()
+    let c = open(980.0)
+    c.step(s)
+    let before = s.store.messages.len()
+    assert c.click(mut s, composer().child("send"))
+    c.send(mut s, .DraftChanged("   "))
+    assert c.click(mut s, composer().child("send"))
+    assert s.store.messages.len() == before && s.draft == "   "
+}
+
+test "filters and search change the list, with a message when it is empty" {
+    let s = fixture()
+    let c = open(980.0)
+    c.step(s)
+    assert c.click(mut s, body().child("list").child("filters").child("Groups"))
+    assert c.shows(chat_row("demo-team")) && !c.shows(chat_row("demo-alice"))
+    c.send(mut s, .QueryChanged("nobody"))
+    assert !c.shows(chat_row("demo-team"))
+    assert c.shows(body().child("list").child("none"))
+    // The open conversation stays, though its row is filtered out.
+    assert c.shows(body().child("chat").child("messages"))
+}
+
+test "without chats or a selection the window still explains itself" {
+    let s = State {}
+    let c = open(980.0)
+    c.step(s)
+    assert c.shows(body().child("list").child("none"))
+    assert c.shows(body().child("chat").child("none"))
+    c.send(mut s, .Send)
+    c.send(mut s, .SelectChat("missing"))
+    assert s.selected is .None && s.store.messages.is_empty()
+}
+
+test "a channel cannot be written to" {
+    let s = fixture()
+    let c = open(980.0)
+    c.send(mut s, .SelectChat("demo-news"))
+    assert !c.shows(composer()) && c.shows(body().child("chat").child("readonly"))
+    s.draft = "x"
+    c.send(mut s, .Send)
+    assert s.draft == "x" && s.notice is .Some(_)
+}
+
+test "a narrow window shows one pane at a time" {
+    let s = fixture()
+    let c = open(480.0)
+    c.step(s)
+    assert !c.shows(body().child("list")) && c.shows(body().child("chat"))
+    assert c.click(mut s, body().child("chat").child("title").child("back"))
+    assert c.shows(body().child("list")) && !c.shows(body().child("chat"))
+}
+
+test "pages, theme and quit" {
+    let s = fixture()
+    let c = open(980.0)
+    c.step(s)
+    assert c.click(mut s, body().child("rail").child("Settings"))
+    assert s.page == .Settings && c.shows(body().child("placeholder"))
+    assert c.click(mut s, ui.key("root").child("header").child("theme"))
+    assert s.theme == .Light
+    c.send(mut s, .Quit)
+    assert c.w.quit
+}
+
+test "with a backend, actions queue commands and answers update the window" {
+    let s = fixture()
+    s.link = .Connecting
+    let c = open(980.0)
+    c.step(s)
+    s.draft = "kept"
+    c.send(mut s, .Send)
+    assert s.draft == "kept" && s.notice is .Some(_) && s.outbox.is_empty()
+
+    apply(mut s, protocol.EventEnvelope { v: 1, command_id: .None, event: .Ready })
+    c.send(mut s, .Send)
+    assert s.outbox.len() == 1
+    assert s.outbox[0].id == 1
+    assert s.outbox[0].command == .SendText { chat: "demo-alice", text: "kept", client_id: "local-1" }
+    let ack = model.Message { id: "srv", chat: "demo-alice", from_me: true, text: "kept", timestamp: 1700000400, delivery: .Sent }
+    apply(mut s, protocol.EventEnvelope { v: 1, command_id: .Some(1), event: .MessageUpdated { client_id: .Some("local-1"), message: ack } })
+    c.step(s)
+    assert c.shows(body().child("chat").child("messages").child("srv"))
+    assert !c.shows(body().child("chat").child("messages").child("local-1"))
+}
+
+test "a refused command marks its message, and a dead worker closes the link" {
+    let s = fixture()
+    s.link = .Ready
+    let c = open(980.0)
+    s.draft = "x"
+    c.send(mut s, .Send)
+    apply(mut s, protocol.EventEnvelope { v: 1, command_id: .Some(1), event: .Error { code: .Unavailable } })
+    let .Some(ix) = s.store.find_message("local-1") else { assert false; return }
+    assert s.store.messages[ix].delivery is .Failed && s.notice is .Some(_)
+    apply(mut s, protocol.EventEnvelope { v: 1, command_id: .None, event: .Error { code: .WorkerFailed } })
+    assert s.link == .Closed
+}
+
+test "a snapshot without the open chat closes it" {
+    let s = fixture()
+    apply(mut s, protocol.EventEnvelope { v: 1, command_id: .None, event: .Snapshot { chats: [] } })
+    assert s.selected is .None && s.store.chats.is_empty()
+}
