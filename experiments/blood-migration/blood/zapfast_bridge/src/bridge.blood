@@ -106,6 +106,8 @@ pub fn sync(mut s: zapfast_poc.State, b: Bridge) -> bool needs { Zfb } {
         let polled: Option<Polled> = try { .Some(b.poll()?) } catch {
             BridgeError { status } => {
                 s.notice = .Some(BridgeError { status }.text())
+                // A bad event was consumed; anything else would fail forever.
+                if status != ERR_PROTOCOL { s.link = .Closed }
                 .None
             }
         }

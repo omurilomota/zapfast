@@ -61,7 +61,7 @@ run_blood-lint() { cd "$root/blood" && blood lint zapfast_poc && blood lint zapf
 # workspace holding the unmodified packages that `blood pkg fetch` verified.
 workspace() {
   rm -rf "$work/ws" && mkdir -p "$work/ws" && cp -r "$root/blood/zapfast_poc" "$root/blood/zapfast_bridge" "$work/ws" || return 1
-  sed -i 's/, source: \.Blood//' "$work/ws"/zapfast_*/package.blood
+  sed -i 's/, source: \.Blood//; s/, allow_callbacks: \[[^]]*\]//' "$work/ws"/zapfast_*/package.blood
   local hash path members='"zapfast_poc", "zapfast_bridge"'
   while read -r hash path; do
     mkdir -p "$work/ws/$path" && cp -r "$root/blood/.blood/pkgs/$hash/." "$work/ws/$path" || return 1

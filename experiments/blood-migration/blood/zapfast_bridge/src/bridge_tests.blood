@@ -85,7 +85,7 @@ test "stopping the worker closes the link, and a closed bridge is refused" {
         assert status_of(try b.close()) == ERR_HANDLE
         assert status_of(try b.send(1, .Refresh)) == ERR_HANDLE
         s.link = .Ready
-        assert sync(mut s, b) && s.notice is .Some(_)
+        assert sync(mut s, b) && s.notice is .Some(_) && s.link == .Closed
     }
 }
 

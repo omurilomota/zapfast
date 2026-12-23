@@ -35,5 +35,6 @@ fn window(b: Bridge) -> u8 needs { ui.WindowHost, Zfb } {
         if r.has_open_error(ui.app.MAIN) { return 2 }
         if sync(mut s, b) { r.invalidate_all() }
     }
-    0
+    // The worker winds down while the window goes; `run` then waits for it.
+    try { b.request_stop()?; 0 } catch { BridgeError { .. } => 3 }
 }
