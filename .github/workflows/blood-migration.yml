@@ -50,8 +50,10 @@ jobs:
           (cat native/app.log; ldd zapfast-bridge | head -40) > /tmp/d.txt 2>&1
           t=$(tail -c 3500 /tmp/d.txt); echo "::notice title=diag::${t//$'\n'/%0A}"
           for n in 1-open 2-sent; do
-            convert native/$n.png -colors 24 -depth 8 -define png:compression-level=9 /tmp/$n.png
-            b=$(base64 -w0 /tmp/$n.png)
-            for i in 0 1 2 3; do [ -n "${b:$((i*30000)):30000}" ] && echo "::notice title=SHOT-$n-$i::${b:$((i*30000)):30000}"; done
+            convert native/$n.png -quality 55 /tmp/$n.webp
+            b=$(base64 -w0 /tmp/$n.webp); i=0; echo "$n ${#b}"
+            while [ -n "${b:$((i*4000)):4000}" ]; do
+              k=(notice warning error); echo "::${k[$((i%3))]} title=SHOT-$n-$i::${b:$((i*4000)):4000}"; i=$((i+1))
+            done
           done
           true
