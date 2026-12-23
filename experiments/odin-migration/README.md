@@ -7,15 +7,20 @@ alterado, e a PoC em Blood está congelada.
 ## Resposta
 
 **Continuar em Rust e encerrar a tentativa de migração.** Pelos critérios da
-especificação, nem Blood nem Odin é candidata, e o veredito foi o mesmo em três
-máquinas do CI, duas Intel e uma AMD. Falta repetir em um PC de verdade: ver [Rodar](#rodar).
+especificação, nem Blood nem Odin é candidata, e o veredito foi o mesmo em seis
+execuções no CI, em três tipos de máquina, dois Intel e um AMD. Falta repetir em
+um PC de verdade: ver [Rodar](#rodar).
 
 | Critério | Precisa | Blood | Odin |
 |---|---|---|---|
-| Ganhos nos 13 casos representativos | 8 | 4, 5 e 4 | 2, 2 e 2 |
-| Perdas | 0 | 3, 3 e 3 | 10, 10 e 10 |
-| Ganhos que poupam 1 ms por ação | 1 | 0 | 0 |
+| Ganhos nos 13 casos representativos | 8 | 4 a 5 | 2 |
+| Perdas | 0 | 2 a 3 | 10 |
+| Ganhos que poupam 1 ms por ação | 1 | 0 | 0 a 1 |
 | Memória, 100 mil conversas ÷ Rust | até 1,2 | 0,65 a 0,66 | 1,11 a 1,12 |
+
+O ganho de 1 ms do Odin apareceu em uma das seis, a mais lenta: 1,2 ms no
+histórico de 1000 mensagens. É a busca linear pelo id, que um índice eliminaria
+nas três linguagens.
 
 **O gargalo é a serialização, não a linguagem nem a chamada C.** A chamada custa
 cerca de 1 ns. Das voltas com 1000 conversas (878 µs em Rust), 626 µs são
