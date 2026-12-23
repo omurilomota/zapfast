@@ -54,6 +54,4 @@ window() { # label command...
   wait $app 2>/dev/null || true
 }
 window blood "$work/zapfast-bridge"
-# The same window without a worker to poll.
-window blood-alone "$work/zapfast-poc"
 [[ -z "${ZAPFAST:-}" ]] || window zapfast "$ZAPFAST" --demo --demo-size 980x620

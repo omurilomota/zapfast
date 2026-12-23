@@ -47,12 +47,6 @@ jobs:
         run: |
           cd experiments/blood-migration
           scripts/validate.sh $(scripts/validate.sh --list | grep -v '^backend-')
-      - name: DEV measure and mutate
-        if: always()
-        run: |
-          cd experiments/blood-migration
-          scripts/bench.sh > /tmp/bench.txt 2>&1 || true
-          t=$(tail -c 3800 /tmp/bench.txt); echo "::notice title=bench::${t//$'\n'/%0A}"
       # Synthetic chats only. Screenshots never enter the repository.
       - uses: actions/upload-artifact@v7
         if: always()

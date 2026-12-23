@@ -52,4 +52,15 @@ Mesma máquina, Xvfb, renderização por software, 980×620, 10 aberturas:
 ZapFast faz, e cada um usa outro driver de software (Vulkan e OpenGL). Serve
 para mostrar que o PoC, mesmo pequeno, não gasta menos memória.
 
+## Polling
+
+O adaptador não consulta o `Backend`: dorme até o `Waker` dele avisar. Um teste
+confere que 50 avisos seguidos são ouvidos e que não há repetição sem fim.
+
+Já o laço da janela consulta a ABI, a cada 250 ms em repouso e 15 ms enquanto
+espera resposta. Medido no commit `5196519`,
+num EPYC 9V74, em 30 s de repouso a janela inteira acordou 4,0 vezes por segundo
+e usou 0,03% de CPU. O custo é a latência: um evento espontâneo espera até
+250 ms para aparecer. Isso vem do intervalo; não foi cronometrado.
+
 Não medido: GPU real, FPS, listas longas na janela, Wayland, consumo com conta.

@@ -226,9 +226,9 @@ impl Adapter {
         }
     }
 
-    /// The backend uses one event for a page and for a single new row, while
-    /// the protocol's `messages` replaces the whole history. A page of one row
-    /// can only be a whole chat.
+    /// The backend uses one event for a page and for a new row, while the
+    /// protocol's `messages` replaces the whole history. It announces a new row
+    /// alone and as not complete; a page is either complete or full.
     fn messages(
         &mut self,
         chat: String,
