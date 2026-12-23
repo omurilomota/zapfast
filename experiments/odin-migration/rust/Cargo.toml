@@ -1,0 +1,33 @@
+# The Rust third of the comparison in ../SPEC.md. Its lock file and egui patch
+# come from the application (see ../scripts/run.sh), so both use the same egui.
+[package]
+name = "zapfast-compare"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "bench"
+path = "src/main.rs"
+
+[[bin]]
+name = "window"
+path = "src/bin/window.rs"
+
+[dependencies]
+# As the application asks for it, less what only its own interface needs.
+eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "clipboard", "glow", "default_fonts", "wayland", "x11"] }
+egui = { version = "0.38.0", default-features = false, features = ["default_fonts"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zapfast-bridge = { path = "../../blood-migration/bridge/rust" }
+
+# The application's release profile, but unwinding, which the bridge needs.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "unwind"
+
+[workspace]

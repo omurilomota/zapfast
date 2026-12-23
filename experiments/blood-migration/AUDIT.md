@@ -2,8 +2,9 @@
 
 Método: leitura dos fontes no checkout e no clone de auditoria do Blood
 (`git clone --depth 1 https://github.com/anomalyco/blood`, HEAD `06502eb`),
-mais `gh api` para versões. Nenhum dado de usuário foi lido; nenhum teste
-do ZapFast foi executado (sem `cargo` na sandbox — ver `BASELINE.md`).
+mais `gh api` para versões. É a leitura inicial, anterior a qualquer execução:
+o que foi depois compilado e medido está em `README.md` e `BASELINE.md`. Nenhum dado de usuário foi lido; nenhum teste
+do ZapFast foi executado nesta etapa.
 
 ## 1. ZapFast
 
@@ -134,15 +135,13 @@ de `#[test]` em `src/` + `tests/`. Benchmarks ignorados existentes:
 
 ## 3. Maiores riscos (ordenados)
 
-1. **Toolchain indisponível na sandbox** — impede validar qualquer
-   PoC até que o ambiente de Fase 0 seja montado fora dela.
-2. **Pré-alfa sem back-compat** — o 0.0.19 pode mudar APIs antes de
+1. **Pré-alfa sem back-compat** — o 0.0.19 pode mudar APIs antes de
    1.0; fixar a versão e o SHA do release é obrigatório.
-3. **UI Linux sem renderer** — sem wgpu-native/dev packages, só testes
+2. **UI Linux sem renderer** — sem wgpu-native/dev packages, só testes
    headless rodam; `ui.run` retorna 2.
-4. **Chamadas e mídia** — dependem de `voip`/codecs nativos; qualquer
+3. **Chamadas e mídia** — dependem de `voip`/codecs nativos; qualquer
    tentativa de "migrar" aqui violaria a regra do protocolo.
-5. **Persistência** — `bsqlite` sem SQLCipher é regressão de segurança
+4. **Persistência** — `bsqlite` sem SQLCipher é regressão de segurança
    se usado para o archive; keyring de Blood incompleto.
-6. **Monólito `app.rs`/`worker.rs`** — extração para Blood sem testes
+5. **Monólito `app.rs`/`worker.rs`** — extração para Blood sem testes
    de equivalência seria regressão silenciosa; o PoC não toca neles.

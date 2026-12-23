@@ -1,0 +1,56 @@
+/// The JSON messages exchanged with the Rust worker, version 1. The Rust side
+/// is `bridge/rust/src/protocol.rs`.
+namespace zapfast_poc.protocol
+
+pub const VERSION: u32 = 1
+
+@derive(Eq, std.Json)
+@std.Json(tag: "type", rename_all: "snake_case")
+pub enum Command {
+    Refresh
+    SelectChat { chat: str }
+    SendText { chat: str, text: str, client_id: str }
+}
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum ErrorCode {
+    UnknownChat, ReadOnlyChat, EmptyText, TextTooLong, EventTooLarge, Unavailable, Unconfirmed,
+    WorkerFailed
+}
+
+@derive(Eq, std.Json)
+@std.Json(tag: "type", rename_all: "snake_case")
+pub enum Event {
+    Ready
+    Snapshot { chats: Vec<zapfast_poc.model.Chat> }
+    ChatUpdated { chat: zapfast_poc.model.Chat }
+    Messages { chat: str, messages: Vec<zapfast_poc.model.Message> }
+    MessageUpdated { client_id: Option<str>, message: zapfast_poc.model.Message }
+    MessageDeleted { chat: str, id: str }
+    Error { code: ErrorCode }
+    Stopped
+}
+
+@derive(Eq, std.Json)
+pub struct CommandEnvelope { pub v: u32, pub id: u64, pub command: Command }
+
+@derive(Eq, std.Json)
+pub struct EventEnvelope { pub v: u32, pub command_id: Option<u64>, pub event: Event }
+
+/// The version alone, read first so an unknown one is named as such.
+@derive(Copy, std.Json)
+struct Versioned { v: u32 }
+
+@derive(Copy, Eq)
+pub enum DecodeError { Malformed, OtherVersion }
+
+pub fn encode_command(id: u64, move command: Command) -> str {
+    std.json.encode(CommandEnvelope { v: VERSION, id, command: move command })
+}
+
+pub fn decode_event(json: [u8]) -> EventEnvelope fails { DecodeError } {
+    let head = try { std.json.decode_bytes<Versioned>(json)? } catch { std.json.Bad { .. } => fail .Malformed }
+    if head.v != VERSION { fail .OtherVersion }
+    try { std.json.decode_bytes<EventEnvelope>(json)? } catch { std.json.Bad { .. } => fail .Malformed }
+}

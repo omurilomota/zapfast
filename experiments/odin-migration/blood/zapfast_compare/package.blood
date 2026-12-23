@@ -1,0 +1,16 @@
+/// The Blood third of the comparison in `SPEC.md`. `scripts/run.sh` builds it
+/// beside the frozen proof of concept, whose code it calls unchanged.
+Package {
+    name: "zapfast_compare"
+    src: "src"
+    entry: "zapfast_compare.main"
+    deps: [
+        Dep { name: "zapfast_poc" }
+        Dep { name: "zapfast_bridge", allow_ffi: true }
+        Dep { name: "ui", allow_ffi: true }
+    ]
+    ffi: Ffi { symbols: [] }
+    batches: [
+        Batch { name: "zapfast_compare", include: ["zapfast_compare/src/*.blood"] }
+    ]
+}

@@ -1,51 +1,144 @@
-/// Unit tests for the pure PoC models. No UI, no I/O.
 namespace zapfast_poc.model
 
-fn sample_chats() -> Vec<ChatSummary> {
-    [
-        ChatSummary { id: "a", name: "Alice", last_activity: 300, unread: 2, favorite: true },
-        ChatSummary { id: "b", name: "Team", kind: .Group, last_activity: 200, unread: 5 },
-        ChatSummary { id: "c", name: "Bob", last_activity: 100, unread: 0 },
-    ]
+fn chats_of(activity: Vec<i64>) -> Store {
+    let chats: Vec<Chat> = []
+    for ix in 0..activity.len() {
+        chats.push(Chat { id: "c${ix}", name: "Chat ${ix}", last_activity: activity[ix] })
+    }
+    Store { chats }
 }
 
-test "chat_matches applies All, Unread, Groups and Favorites" {
-    let chats = sample_chats()
-    assert chat_matches(chats[0], .All) && chat_matches(chats[1], .All)
-    assert chat_matches(chats[0], .Unread) && chat_matches(chats[1], .Unread)
-    assert !chat_matches(chats[2], .Unread)
-    assert chat_matches(chats[1], .Groups) && !chat_matches(chats[0], .Groups)
-    assert chat_matches(chats[0], .Favorites) && !chat_matches(chats[1], .Favorites)
+fn order(s: Store, rows: Vec<u64>) -> str {
+    let out = ""
+    for ix in rows { out.push(s.chats[ix].id); out.push(" ") }
+    out
 }
 
-test "visible_chats filters and orders newest first" {
-    let all = visible_chats(sample_chats(), .All)
-    assert all.len() == 3 && all[0].id == "a" && all[1].id == "b" && all[2].id == "c"
-    let unread = visible_chats(sample_chats(), .Unread)
-    assert unread.len() == 2 && unread[0].id == "a" && unread[1].id == "b"
-    let groups = visible_chats(sample_chats(), .Groups)
-    assert groups.len() == 1 && groups[0].id == "b"
+fn sample() -> Store {
+    Store { chats: [
+        Chat { id: "bob", name: "Bob", last_activity: 100 },
+        Chat { id: "alice", name: "Alice", last_activity: 300, unread: 2, favorite: true, preview: "Olá, até logo" },
+        Chat { id: "news", name: "News", kind: .Channel, last_activity: 50 },
+        Chat { id: "team", name: "Team", kind: .Group, last_activity: 200, unread: 5 },
+    ] }
 }
 
-test "total_unread sums across chats" {
-    assert total_unread(sample_chats()) == 7
-    let empty: Vec<ChatSummary> = []
-    assert total_unread(empty) == 0
+test "visible_chats sorts shuffled chats newest first" {
+    let s = chats_of([200, 500, 100, 400, 300])
+    assert order(s, s.visible_chats(.All, "")) == "c1 c3 c4 c0 c2 "
 }
 
-test "messages_for keeps only the selected chat, in order" {
-    let msgs: Vec<MessageRow> = [
-        MessageRow { id: "m1", chat: "a", text: "first" },
-        MessageRow { id: "m2", chat: "b", text: "other" },
-        MessageRow { id: "m3", chat: "a", text: "second" },
-    ]
-    let for_a = messages_for(msgs, "a")
-    assert for_a.len() == 2 && for_a[0].id == "m1" && for_a[1].id == "m3"
-    assert messages_for(msgs, "missing").is_empty()
+test "visible_chats keeps the stored order of equal activity" {
+    let s = chats_of([7, 9, 7, 9, 7])
+    assert order(s, s.visible_chats(.All, "")) == "c1 c3 c0 c2 c4 "
 }
 
-test "send_text builds an outgoing Sending row for the chat" {
-    let row = send_text(ChatSummary { id: "a", name: "Alice" }, "hello", 42)
-    assert row.chat == "a" && row.text == "hello" && row.from_me
-    assert row.timestamp == 42 && row.status == .Sending
+test "visible_chats handles none, one and hundreds of chats" {
+    let none = Store {}
+    assert none.visible_chats(.All, "").is_empty()
+    let one = chats_of([5])
+    assert one.visible_chats(.All, "").len() == 1
+    let activity: Vec<i64> = []
+    for ix in 0..500u64 { activity.push(((ix * 7919) % 500).to_i64()) }
+    let many = chats_of(activity)
+    let rows = many.visible_chats(.All, "")
+    assert rows.len() == 500
+    for at in 1..rows.len() {
+        assert many.chats[rows[at - 1]].last_activity > many.chats[rows[at]].last_activity
+    }
+}
+
+test "filters and search narrow the list before it is ordered" {
+    let s = sample()
+    assert order(s, s.visible_chats(.All, "")) == "alice team bob news "
+    assert order(s, s.visible_chats(.Unread, "")) == "alice team "
+    assert order(s, s.visible_chats(.Groups, "")) == "team "
+    assert order(s, s.visible_chats(.Favorites, "")) == "alice "
+    assert order(s, s.visible_chats(.All, "  EA ")) == "team "
+    assert order(s, s.visible_chats(.All, "ATÉ")) == "alice "
+    assert order(s, s.visible_chats(.Groups, "alice")) == ""
+}
+
+test "messages are ordered by time, and by arrival at the same time" {
+    let s = Store { messages: [
+        Message { id: "late", chat: "a", timestamp: 30 },
+        Message { id: "other", chat: "b", timestamp: 1 },
+        Message { id: "tie1", chat: "a", timestamp: 20 },
+        Message { id: "early", chat: "a", timestamp: 10 },
+        Message { id: "tie2", chat: "a", timestamp: 20 },
+    ] }
+    let ids = [s.messages[ix].id.clone() for ix in s.messages_in("a")]
+    assert ids == ["early", "tie1", "tie2", "late"]
+    assert s.messages_in("missing").is_empty()
+}
+
+test "send_text moves the chat up and updates its preview and activity" {
+    let s = sample()
+    s.send_text("bob", "Hello", "local-1")?
+    assert order(s, s.visible_chats(.All, "")) == "bob alice team news "
+    let .Some(ix) = s.find_chat("bob") else { assert false; return }
+    assert s.chats[ix].preview == "Hello" && s.chats[ix].last_activity == 301
+    assert s.messages.len() == 1
+    assert s.messages[0].delivery is .Sending
+    assert s.messages[0].from_me && s.messages[0].timestamp == 301
+}
+
+test "send_text refuses invalid sends and changes nothing" {
+    let s = sample()
+    let unknown = try { s.send_text("missing", "x", "l")?; false } catch { SendError.UnknownChat => true, SendError.ReadOnlyChat => false, SendError.EmptyText => false }
+    let channel = try { s.send_text("news", "x", "l")?; false } catch { SendError.ReadOnlyChat => true, SendError.UnknownChat => false, SendError.EmptyText => false }
+    let blank = try { s.send_text("bob", " \n", "l")?; false } catch { SendError.EmptyText => true, SendError.UnknownChat => false, SendError.ReadOnlyChat => false }
+    assert unknown && channel && blank
+    assert s.messages.is_empty()
+    assert s.chats == sample().chats
+}
+
+test "an acknowledgement replaces the local message once" {
+    let s = sample()
+    s.send_text("bob", "Hello", "local-1")?
+    let ack = Message { id: "srv", chat: "bob", from_me: true, text: "Hello", timestamp: 305, delivery: .Sent }
+    s.put_message(.Some("local-1"), ack.clone())
+    s.put_message(.Some("local-1"), ack.clone())
+    assert s.messages.len() == 1
+    assert s.messages[0].id == "srv" && s.messages[0].delivery is .Sent
+    let .Some(ix) = s.find_chat("bob") else { assert false; return }
+    assert s.chats[ix].last_activity == 305
+}
+
+test "delivery never goes backwards" {
+    let s = sample()
+    let m = Message { id: "m", chat: "bob", timestamp: 1, delivery: .Read }
+    s.put_message(.None, m.clone())
+    m.delivery = .Sent
+    s.put_message(.None, m)
+    assert s.messages[0].delivery is .Read
+    s.mark_failed("m")
+    assert s.messages[0].delivery is .Read
+    s.mark_failed("missing")
+}
+
+test "an older message does not replace the preview" {
+    let s = sample()
+    s.put_message(.None, Message { id: "old", chat: "alice", text: "old", timestamp: 10 })
+    let .Some(ix) = s.find_chat("alice") else { assert false; return }
+    assert s.chats[ix].preview == "Olá, até logo" && s.chats[ix].last_activity == 300
+}
+
+test "a new history keeps what is still being sent" {
+    let s = sample()
+    s.put_message(.None, Message { id: "stale", chat: "bob", timestamp: 90 })
+    s.put_message(.None, Message { id: "elsewhere", chat: "team", timestamp: 90 })
+    s.send_text("bob", "Hello", "local-1")?
+    s.put_history("bob", [Message { id: "fresh", chat: "bob", timestamp: 100 }])
+    let ids = [s.messages[ix].id.clone() for ix in s.messages_in("bob")]
+    assert ids == ["fresh", "local-1"]
+    assert s.messages_in("team").len() == 1
+}
+
+test "unread counts add up and clear" {
+    let s = sample()
+    assert s.total_unread() == 7
+    s.mark_read("team")
+    s.mark_read("missing")
+    assert s.total_unread() == 2
 }

@@ -1,12 +1,13 @@
-/// Pure application models for the ZapFast PoC, mirroring a subset of
-/// `src/model.rs` (Chat, Message, Delivery, ChatFilter) without any
-/// protocol, archive or rendering dependency. Synthetic data only.
+/// Chats and messages held in memory, and the rules that keep them ordered.
+/// Field and variant names are also the JSON the bridge carries.
 namespace zapfast_poc.model
 
-@derive(Copy, Eq)
-pub enum Delivery { Sending, Sent, Delivered, Read }
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Delivery { Sending, Sent, Delivered, Read, Failed }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
 pub enum ChatKind { Direct, Group, Channel }
 
 @derive(Copy, Eq)
@@ -15,32 +16,39 @@ pub enum ChatFilter { All, Unread, Groups, Favorites }
 @derive(Copy, Eq)
 pub enum ThemeChoice { Dark, Light }
 
-/// One chat row: the subset of `model::Chat` the PoC renders.
-pub struct ChatSummary {
+@derive(Eq, std.Json)
+pub struct Chat {
     pub id: str = ""
     pub name: str = ""
     pub kind: ChatKind = .Direct
+    /// Unix seconds of the newest message.
     pub last_activity: i64 = 0
     pub unread: u32 = 0
     pub favorite: bool = false
-    pub last_summary: str = ""
+    pub preview: str = ""
 }
 
-/// One message row: the subset of `model::Message` the PoC renders.
-/// Text only in this phase; media kinds arrive with the real backend.
-pub struct MessageRow {
+@derive(Eq, std.Json)
+pub struct Message {
     pub id: str = ""
     pub chat: str = ""
     pub from_me: bool = false
-    pub sender_name: str = ""
+    pub sender: str = ""
     pub text: str = ""
     pub timestamp: i64 = 0
-    pub status: Delivery = .Sent
+    pub delivery: Delivery = .Sent
 }
 
-/// Whether a chat passes a list filter (mirrors `ChatFilter` semantics:
-/// Unread = unread > 0; Groups = kind == .Group; Favorites = favorite).
-pub fn chat_matches(c: ChatSummary, filter: ChatFilter) -> bool {
+/// Why a message was not accepted. Nothing changes in the store.
+@derive(Copy, Eq)
+pub enum SendError { UnknownChat, ReadOnlyChat, EmptyText }
+
+pub struct Store {
+    pub chats: Vec<Chat> = []
+    pub messages: Vec<Message> = []
+}
+
+pub fn matches_filter(c: Chat, filter: ChatFilter) -> bool {
     match filter {
         .All => true
         .Unread => c.unread > 0
@@ -49,55 +57,136 @@ pub fn chat_matches(c: ChatSummary, filter: ChatFilter) -> bool {
     }
 }
 
-/// Visible chats, newest activity first. Stable for equal timestamps
-/// (original order preserved by the insertion scan).
-pub fn visible_chats(chats: Vec<ChatSummary>, filter: ChatFilter) -> Vec<ChatSummary> {
-    let out: Vec<ChatSummary> = []
-    for c in chats {
-        if chat_matches(c, filter) { out.push(c) }
-    }
-    // Insertion sort by descending last_activity.
-    let i: u64 = 0
-    while i < out.len() {
-        if i > 0 && out[i].last_activity > out[i - 1].last_activity {
-            let tmp = out[i]
-            out[i] = out[i - 1]
-            out[i - 1] = tmp
-            if i > 1 { i -= 1 } else { i += 1 }
-        } else {
-            i += 1
-        }
-    }
-    out
+/// Whether the chat's name or preview contains `query`, ignoring case. A blank
+/// query matches everything.
+pub fn matches_query(c: Chat, query: str) -> bool {
+    // `std.text.find_fold_from` folds ASCII only, which would miss "É".
+    let needle = std.text.lower(std.text.trim(query))
+    if needle.is_empty() { return true }
+    std.text.lower(c.name).contains(needle) || std.text.lower(c.preview).contains(needle)
 }
 
-/// Total unread across all chats (the rail badge).
-pub fn total_unread(chats: Vec<ChatSummary>) -> u32 {
-    let total: u32 = 0
-    for c in chats { total += c.unread }
+/// Rows of `s.chats` to list: those passing both the filter and the search,
+/// newest activity first. Chats with equal activity keep their stored order.
+pub fn Store.visible_chats(s: Store, filter: ChatFilter, query: str) -> Vec<u64> {
+    let rows: Vec<u64> = []
+    for ix in 0..s.chats.len() {
+        if matches_filter(s.chats[ix], filter) && matches_query(s.chats[ix], query) { rows.push(ix) }
+    }
+    rows.sort_by { a, b => s.chats[b].last_activity.cmp(s.chats[a].last_activity) }
+    rows
+}
+
+/// Rows of `s.messages` in one chat, oldest first. Messages with an equal
+/// timestamp keep the order they arrived in.
+pub fn Store.messages_in(s: Store, chat: str) -> Vec<u64> {
+    let rows: Vec<u64> = []
+    for ix in 0..s.messages.len() {
+        if s.messages[ix].chat == chat { rows.push(ix) }
+    }
+    rows.sort_by { a, b => s.messages[a].timestamp.cmp(s.messages[b].timestamp) }
+    rows
+}
+
+pub fn Store.find_chat(s: Store, id: str) -> Option<u64> {
+    for ix in 0..s.chats.len() {
+        if s.chats[ix].id == id { return .Some(ix) }
+    }
+    .None
+}
+
+pub fn Store.find_message(s: Store, id: str) -> Option<u64> {
+    for ix in 0..s.messages.len() {
+        if s.messages[ix].id == id { return .Some(ix) }
+    }
+    .None
+}
+
+pub fn Store.total_unread(s: Store) -> u64 {
+    let total: u64 = 0
+    for c in s.chats { total += c.unread.to_u64() }
     total
 }
 
-/// Messages of one chat in arrival order (timestamp, then input order).
-pub fn messages_for(messages: Vec<MessageRow>, chat: str) -> Vec<MessageRow> {
-    let out: Vec<MessageRow> = []
-    for m in messages {
-        if m.chat == chat { out.push(m) }
-    }
-    out
+pub fn Store.mark_read(mut s: Store, chat: str) {
+    if s.find_chat(chat) is .Some(ix) { s.chats[ix].unread = 0 }
 }
 
-/// Appends an outgoing synthetic message; returns the new message and
-/// the updated chat summary (activity + preview). Pure: callers own
-/// both vectors and swap them in.
-pub fn send_text(chat: ChatSummary, text: str, now: i64) -> MessageRow {
-    MessageRow {
-        id: "poc-${chat.id}-${now}",
-        chat: chat.id,
-        from_me: true,
-        sender_name: "You",
-        text: text,
-        timestamp: now,
-        status: .Sending,
+/// Appends an outgoing message as `Sending` under `id`, and moves its chat to
+/// the top by giving it the newest activity of all.
+pub fn Store.send_text(mut s: Store, chat: str, text: str, id: str) fails { SendError } {
+    let .Some(ix) = s.find_chat(chat) else { fail .UnknownChat }
+    if s.chats[ix].kind is .Channel { fail .ReadOnlyChat }
+    if std.text.trim(text).is_empty() { fail .EmptyText }
+    let newest = s.chats[ix].last_activity
+    for c in s.chats { if c.last_activity > newest { newest = c.last_activity } }
+    let timestamp = newest + 1
+    s.messages.push(Message {
+        id: id.clone(), chat: chat.clone(), from_me: true, sender: "You",
+        text: text.clone(), timestamp, delivery: .Sending
+    })
+    s.chats[ix].last_activity = timestamp
+    s.chats[ix].preview = text.clone()
+}
+
+/// Stores a message, replacing the one that has its id or, for the first
+/// answer to a send, the local one under `client_id`. Delivery never goes
+/// backwards, so late or repeated updates are harmless. A message of a chat
+/// that is not listed is dropped: that chat was removed or locked.
+pub fn Store.put_message(mut s: Store, client_id: Option<str>, move message: Message) {
+    let .Some(at) = s.find_chat(message.chat) else { return }
+    if message.timestamp >= s.chats[at].last_activity {
+        s.chats[at].last_activity = message.timestamp
+        s.chats[at].preview = message.text.clone()
     }
+    let found = s.find_message(message.id)
+    if found is .None {
+        if client_id is .Some(local) { found = s.find_message(local) }
+    }
+    match found {
+        .Some(ix) => {
+            let before = s.messages[ix].delivery
+            if before.rank() > message.delivery.rank() { message.delivery = before }
+            s.messages[ix] = move message
+        }
+        .None => s.messages.push(move message)
+    }
+}
+
+/// `Failed` ranks lowest: a later confirmation from the phone overrules it.
+fn Delivery.rank(d: Delivery) -> u8 {
+    match d { .Failed => 0, .Sending => 1, .Sent => 2, .Delivered => 3, .Read => 4 }
+}
+
+pub fn Store.mark_failed(mut s: Store, id: str) {
+    if s.find_message(id) is .Some(ix) {
+        if s.messages[ix].delivery is .Sending { s.messages[ix].delivery = .Failed }
+    }
+}
+
+/// Replaces the whole list. It is the authority on what may be kept, so the
+/// messages of every chat it leaves out go too.
+pub fn Store.put_snapshot(mut s: Store, move chats: Vec<Chat>) {
+    s.chats = move chats
+    let held = std.mem.take(mut s.messages)
+    for m in move held {
+        if s.find_chat(m.chat) is .Some(_) { s.messages.push(move m) }
+    }
+}
+
+pub fn Store.remove_message(mut s: Store, chat: str, id: str) {
+    s.messages.retain { m => m.chat != chat || m.id != id }
+}
+
+pub fn Store.put_chat(mut s: Store, move chat: Chat) {
+    match s.find_chat(chat.id) {
+        .Some(ix) => s.chats[ix] = move chat
+        .None => s.chats.push(move chat)
+    }
+}
+
+/// Replaces one chat's history, keeping local messages still on their way.
+pub fn Store.put_history(mut s: Store, chat: str, move messages: Vec<Message>) {
+    s.messages.retain { m => m.chat != chat || m.delivery is .Sending || m.delivery is .Failed }
+    for m in move messages { s.put_message(.None, move m) }
 }

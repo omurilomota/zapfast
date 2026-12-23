@@ -1,0 +1,155 @@
+# Validates experiments/blood-migration and experiments/odin-migration only. The product's own jobs live in
+# ci.yml and are untouched.
+name: Blood migration experiment
+
+on:
+  pull_request:
+    paths:
+      - "experiments/blood-migration/**"
+      - "experiments/odin-migration/**"
+      - ".github/workflows/blood-migration.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blood-migration-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  blood:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - &blood
+        name: Install Blood 0.0.19 and verify its checksum
+        run: |
+          curl --proto '=https' -fsSLO https://github.com/anomalyco/blood/releases/download/v0.0.19/blood-0.0.19-linux-x86_64.tar.gz
+          echo "1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8  blood-0.0.19-linux-x86_64.tar.gz" | sha256sum -c
+          mkdir -p "$HOME/blood" && tar xzf blood-0.0.19-linux-x86_64.tar.gz -C "$HOME/blood"
+          rm blood-0.0.19-linux-x86_64.tar.gz
+          dirname "$(find "$HOME/blood" -name blood -type f | head -1)" >> "$GITHUB_PATH"
+      - &ui
+        name: Install the UI's native libraries
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends libwayland-dev libfreetype-dev libharfbuzz-dev \
+            libfontconfig-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-x11-dev mesa-vulkan-drivers \
+            xvfb xdotool imagemagick fonts-dejavu-core clang-19 libclang-rt-19-dev
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+          curl --proto '=https' -fsSLO https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip
+          echo "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a  wgpu-linux-x86_64-release.zip" | sha256sum -c
+          sudo unzip -q wgpu-linux-x86_64-release.zip 'include/*' 'lib/*' -d /usr/local && sudo ldconfig
+          rm wgpu-linux-x86_64-release.zip
+      # Every stage but those that need the whole application, below.
+      - name: Validate
+        run: |
+          cd experiments/blood-migration
+          scripts/validate.sh $(scripts/validate.sh --list | grep -v '^backend-')
+      # Synthetic chats only. Screenshots never enter the repository.
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: native-window
+          path: experiments/blood-migration/target/validate/native/*.png
+          if-no-files-found: ignore
+
+  backend-adapter:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - *blood
+      - *ui
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libxkbcommon-dev libwayland-dev libgl1-mesa-dev libasound2-dev libpipewire-0.3-dev libclang-19-dev cmake perl \
+            dbus gnome-keyring
+      - name: Validate
+        run: experiments/blood-migration/scripts/validate.sh blood-fetch backend-adapter backend-window
+      # An invented account, opened without a network.
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: backend-window
+          path: experiments/blood-migration/target/validate/real/*.png
+          if-no-files-found: ignore
+
+  # Rust, Blood and Odin side by side. It proves that the three compute the
+  # same things; its timings come from a shared machine and only suggest.
+  comparison:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - *blood
+      - *ui
+      - run: sudo apt-get install -yq --no-install-recommends libx11-dev libgl1-mesa-dev libegl1-mesa-dev libgl1-mesa-dri
+      - name: Build, test and compare
+        run: |
+          set -o pipefail
+          experiments/odin-migration/scripts/run.sh 2>&1 | tee "$RUNNER_TEMP/run.log"
+      # Annotations can be read without downloading anything.
+      - name: Report
+        if: always()
+        run: |
+          cd experiments/odin-migration/target/results 2>/dev/null || cd "$RUNNER_TEMP"
+          text=$(cat report.md 2>/dev/null || true)
+          if [[ -z "$text" ]]; then text=$(sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/run.log" | tail -c 10000); fi
+          printf '%s\n' "$text" >> "$GITHUB_STEP_SUMMARY"
+          for part in 0 1 2; do
+            piece=${text:$((part * 3300)):3300}
+            [[ -n "$piece" ]] || break
+            piece=${piece//%/%25}
+            echo "::notice title=comparison ($part)::${piece//$'\n'/%0A}"
+          done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: comparison
+          path: |
+            experiments/odin-migration/target/results
+            experiments/odin-migration/target/shots/**/*.png
+          if-no-files-found: ignore
+
+  # Blood 0.0.19 has no Windows release, so only Odin is tried here.
+  odin-elsewhere:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            archive: odin-windows-amd64-dev-2026-12.zip
+            sha256: d2eb99e47200927217e45a7be8de807178bf635111ff43041795290fa2ddaea8
+          - os: macos-15
+            archive: odin-macos-arm64-dev-2026-12.tar.gz
+            sha256: bb143e9cfcab34212fe431d40d8b728d75e6d1fd6491d7c0fa91cf97e07ec1fe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Odin dev-2026-12 and verify its checksum
+        run: |
+          curl --proto '=https' -fsSLO https://github.com/odin-lang/Odin/releases/download/dev-2026-12/${{ matrix.archive }}
+          python3 -c 'import hashlib, sys; sys.exit(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest() != sys.argv[2])' \
+            ${{ matrix.archive }} ${{ matrix.sha256 }}
+          mkdir "$RUNNER_TEMP/odin" && python3 -c 'import shutil, sys; shutil.unpack_archive(*sys.argv[1:])' ${{ matrix.archive }} "$RUNNER_TEMP/odin"
+          odin=$(find "$RUNNER_TEMP/odin" -type f \( -name odin -o -name odin.exe \) | head -1)
+          chmod +x "$odin"
+          dirname "$odin" >> "$GITHUB_PATH"
+      - run: cargo build --locked --release
+        working-directory: experiments/blood-migration/bridge/rust
+      # The window is only linked: these machines cannot show how it behaves.
+      - name: Test and build
+        working-directory: experiments/odin-migration/odin
+        run: |
+          odin version
+          odin test zapfast -vet -strict-style -out:odin-test.exe
+          odin test bridge -vet -strict-style -out:odin-bridge-test.exe
+          odin build window -o:speed -vet -strict-style -out:odin-window.exe
+          ls -l odin-window.exe

@@ -1,0 +1,26 @@
+namespace zapfast_poc.protocol
+
+test "commands have the documented wire form" {
+    assert encode_command(7, .SendText { chat: "a", text: "say \"hi\"", client_id: "c1" })
+        == "{\"v\":1,\"id\":7,\"command\":{\"type\":\"send_text\",\"chat\":\"a\",\"text\":\"say \\\"hi\\\"\",\"client_id\":\"c1\"}}"
+    assert encode_command(8, .Refresh) == "{\"v\":1,\"id\":8,\"command\":{\"type\":\"refresh\"}}"
+}
+
+test "events decode from the documented wire form" {
+    let e = decode_event("{\"v\":1,\"command_id\":2,\"event\":{\"type\":\"message_updated\",\"client_id\":\"c\",\"message\":{\"id\":\"m\",\"chat\":\"a\",\"from_me\":true,\"sender\":\"You\",\"text\":\"ol\\u00e1\",\"timestamp\":5,\"delivery\":\"delivered\"}}}")?
+    assert e.command_id == .Some(2)
+    let .MessageUpdated { client_id, message } = move e.event else { assert false; return }
+    assert client_id == .Some("c")
+    assert message.text == "olá" && message.delivery is .Delivered
+    let failed = decode_event("{\"v\":1,\"command_id\":null,\"event\":{\"type\":\"error\",\"code\":\"unknown_chat\"}}")?
+    assert failed == EventEnvelope { v: 1, command_id: .None, event: .Error { code: .UnknownChat } }
+}
+
+test "malformed events and other versions are told apart" {
+    for text in ["", "{", "[]", "{\"v\":1}", "{\"v\":1,\"command_id\":null,\"event\":{\"type\":\"surprise\"}}"] {
+        let bad = try { let _ = decode_event(text)?; false } catch { DecodeError.Malformed => true, DecodeError.OtherVersion => false }
+        assert bad
+    }
+    let newer = try { let _ = decode_event("{\"v\":2,\"anything\":[]}")?; false } catch { DecodeError.OtherVersion => true, DecodeError.Malformed => false }
+    assert newer
+}

@@ -1,0 +1,33 @@
+# Puts ZapFast's own `Backend` behind the bridge. Its lock file and egui/winit
+# patches come from the application (see `backend-adapter` in validate.sh), so
+# both always build the same dependencies.
+[package]
+name = "zapfast-backend-bridge"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Shared, so that the application's native libraries are linked here and not by
+# the Blood compiler. It exports the functions of `zapfast-bridge` too.
+[lib]
+name = "zapfast_backend_bridge"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Only to hear the application's `Waker`, which speaks to an egui context.
+egui = { version = "0.38.0", default-features = false }
+tokio = { version = "1", default-features = false, features = ["macros", "sync"] }
+zapfast = { path = "../../../.." }
+zapfast-bridge = { path = "../rust" }
+
+[dev-dependencies]
+anyhow = "1"
+serde_json = "1"
+tokio = { version = "1", default-features = false, features = ["rt", "time"] }
+
+# Line tables of the whole application would make the library enormous.
+[profile.dev]
+debug = false
+
+[workspace]

@@ -1,0 +1,10 @@
+namespace zapfast_bridge
+
+/// Exits 2 without a window and 3 without a worker.
+pub fn main() -> u8 {
+    provide { ui.WindowHost, Zfb } {
+        let opened: Option<Bridge> = try { .Some(open("")?) } catch { BridgeError { .. } => .None }
+        let .Some(b) = opened else { return 3 }
+        show(b)
+    }
+}

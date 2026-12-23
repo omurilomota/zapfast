@@ -1,0 +1,15 @@
+/// The Blood half of `scripts/bench.sh`.
+Package {
+    name: "zapfast_bench"
+    src: "src"
+    entry: "zapfast_bench.main"
+    deps: [
+        Dep { name: "zapfast_poc" }
+        Dep { name: "zapfast_bridge", allow_ffi: true }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+    ffi: Ffi { symbols: [] }
+    batches: [
+        Batch { name: "zapfast_bench", include: ["zapfast_bench/src/*.blood"] }
+    ]
+}

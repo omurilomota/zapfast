@@ -1,0 +1,123 @@
+/// The Rust worker as seen from Blood: a handle, events copied into Blood's own
+/// memory, and status codes turned into failures. See `bridge/zapfast_bridge.h`.
+namespace zapfast_bridge
+
+/// The C functions. None waits for the worker except `destroy`.
+pub extern service Zfb {
+    fn abi_version() -> u32 = "zfb_abi_version"
+    fn create(config: [u8], mut out_bridge: u64) -> i32 = "zfb_create"
+    fn send_command(bridge: u64, command: [u8]) -> i32 = "zfb_send_command"
+    fn poll_event(bridge: u64, mut out_buffer: u64, mut out_len: u64) -> i32 = "zfb_poll_event"
+    fn buffer_copy(buffer: u64, mut dst: [u8]) -> i32 = "zfb_buffer_copy"
+    fn buffer_free(buffer: u64) -> i32 = "zfb_buffer_free"
+    fn shutdown(bridge: u64) -> i32 = "zfb_shutdown"
+    fn destroy(bridge: u64) -> i32 = "zfb_destroy"
+}
+
+const OK: i32 = 0
+const EMPTY: i32 = 1
+pub const ERR_HANDLE: i32 = -1
+pub const ERR_PROTOCOL: i32 = -4
+pub const ERR_BUSY: i32 = -5
+pub const ERR_CLOSED: i32 = -6
+
+const MAX_EVENT_BYTES: u64 = 16777216
+/// Events folded in per turn, so a flood cannot hold up drawing.
+const EVENTS_PER_TURN: u64 = 64
+
+/// A refused call, with the `ZFB_ERR_*` status it returned.
+@derive(Copy, Eq)
+pub struct BridgeError { pub status: i32 }
+
+pub fn BridgeError.text(e: BridgeError) -> str {
+    if e.status == ERR_BUSY { "The backend is busy. Try again." }
+    else if e.status == ERR_CLOSED { "The backend has stopped." }
+    else if e.status == ERR_PROTOCOL { "The backend speaks another version." }
+    else { "The backend refused the request (${e.status})." }
+}
+
+/// An owned worker. `close` must be called; afterwards every use fails with
+/// `ERR_HANDLE`, because ids are never reused.
+@derive(Copy)
+pub struct Bridge { pub id: u64 }
+
+pub enum Polled { Event(zapfast_poc.protocol.EventEnvelope), Empty, Closed }
+
+/// Starts a synthetic worker. `config` is JSON, or empty for the defaults.
+pub fn open(config: str) -> Bridge needs { Zfb } fails { BridgeError } {
+    if Zfb.abi_version() != zapfast_poc.protocol.VERSION { fail BridgeError { status: ERR_PROTOCOL } }
+    let id: u64 = 0
+    check(Zfb.create(config, mut id))?
+    Bridge { id }
+}
+
+pub fn Bridge.close(b: Bridge) needs { Zfb } fails { BridgeError } {
+    check(Zfb.destroy(b.id))?
+}
+
+pub fn Bridge.request_stop(b: Bridge) needs { Zfb } fails { BridgeError } {
+    check(Zfb.shutdown(b.id))?
+}
+
+pub fn Bridge.send(b: Bridge, id: u64, move command: zapfast_poc.protocol.Command) needs { Zfb } fails { BridgeError } {
+    let json = zapfast_poc.protocol.encode_command(id, move command)
+    check(Zfb.send_command(b.id, json))?
+}
+
+/// Takes the next event without waiting.
+pub fn Bridge.poll(b: Bridge) -> Polled needs { Zfb } fails { BridgeError } {
+    let buffer: u64 = 0
+    let len: u64 = 0
+    let status = Zfb.poll_event(b.id, mut buffer, mut len)
+    if status == EMPTY { return .Empty }
+    if status == ERR_CLOSED { return .Closed }
+    check(status)?
+    defer Zfb.buffer_free(buffer)
+    if len > MAX_EVENT_BYTES { fail BridgeError { status: ERR_PROTOCOL } }
+    let bytes = std.bytes.Bytes.zeroed(len)
+    let dst: [u8] = bytes.slice_mut(0u64, len)
+    check(Zfb.buffer_copy(buffer, mut dst))?
+    let envelope = try { zapfast_poc.protocol.decode_event(bytes.view_of())? } catch {
+        zapfast_poc.protocol.DecodeError.Malformed => fail BridgeError { status: ERR_PROTOCOL }
+        zapfast_poc.protocol.DecodeError.OtherVersion => fail BridgeError { status: ERR_PROTOCOL }
+    }
+    .Event(move envelope)
+}
+
+pub fn check(status: i32) fails { BridgeError } {
+    if status != OK { fail BridgeError { status } }
+}
+
+/// One turn between the window and the worker: sends what the UI queued, then
+/// folds in what arrived. Returns whether the state changed. Never waits.
+pub fn sync(mut s: zapfast_poc.State, b: Bridge) -> bool needs { Zfb } {
+    if s.link is .Closed { return false }
+    let changed = false
+    let queued = std.mem.take(mut s.outbox)
+    for out in move queued {
+        let id = out.id
+        let refused: Option<BridgeError> = try { b.send(id, move out.command)?; .None } catch { BridgeError { status } => .Some(BridgeError { status }) }
+        if refused is .Some(e) {
+            zapfast_poc.undelivered(mut s, id, e.text())
+            changed = true
+        }
+    }
+    for _ in 0..EVENTS_PER_TURN {
+        let polled: Option<Polled> = try { .Some(b.poll()?) } catch {
+            BridgeError { status } => {
+                s.notice = .Some(BridgeError { status }.text())
+                // A bad event was consumed; anything else would fail forever.
+                if status != ERR_PROTOCOL { s.link = .Closed }
+                .None
+            }
+        }
+        match move polled {
+            .Some(.Event(envelope)) => zapfast_poc.apply(mut s, move envelope)
+            .Some(.Empty) => { return changed }
+            .Some(.Closed) => { s.link = .Closed; return true }
+            .None => { return true }
+        }
+        changed = true
+    }
+    changed
+}

@@ -1,0 +1,350 @@
+/// The window's state, how it changes and how it is drawn. The UI never waits
+/// for the backend: `on` changes local state and leaves commands in `outbox`,
+/// and whoever runs the loop sends them and feeds answers to `apply`.
+namespace zapfast_poc
+
+@derive(Copy, Eq)
+pub enum Page { Chats, Calls, Updates, Communities, Settings }
+
+/// What stands behind the window.
+@derive(Copy, Eq)
+pub enum Link { Offline, Connecting, Ready, Closed }
+
+@derive(Eq)
+pub enum Msg {
+    SelectPage(Page)
+    SelectChat(str)
+    CloseChat
+    SetFilter(model.ChatFilter)
+    QueryChanged(str)
+    DraftChanged(str)
+    Send
+    ToggleTheme
+    DismissNotice
+    Quit
+}
+
+/// A command waiting to be sent, under the id its answers will carry.
+pub struct Outgoing { pub id: u64, pub command: protocol.Command }
+
+pub struct State {
+    pub page: Page = .Chats
+    pub theme: model.ThemeChoice = .Dark
+    pub filter: model.ChatFilter = .All
+    pub query: str = ""
+    pub store: model.Store = model.Store {}
+    pub selected: Option<str> = .None
+    pub draft: str = ""
+    pub link: Link = .Offline
+    pub notice: Option<str> = .None
+    pub outbox: Vec<Outgoing> = []
+    /// The last command id used; ids double as local message ids.
+    pub last_id: u64 = 0
+    /// The newest command the backend answered.
+    pub answered: u64 = 0
+}
+
+/// Whether the backend owes an answer, so it is worth polling often.
+pub fn State.is_waiting(s: State) -> bool { s.link is .Connecting || s.answered < s.last_id }
+
+/// Below this width the list and the conversation take turns.
+pub const NARROW: f32 = 680.0
+
+/// Invented chats, so the window has something to show without a backend.
+pub fn fixture() -> State {
+    let chats: Vec<model.Chat> = [
+        model.Chat { id: "demo-bob", name: "Bob Example", last_activity: 1700000100, preview: "Thanks!" },
+        model.Chat { id: "demo-alice", name: "Alice Example", last_activity: 1700000300, unread: 2, favorite: true, preview: "Yes, see you then." },
+        model.Chat { id: "demo-news", name: "City News", kind: .Channel, last_activity: 1700000050, preview: "Headlines for today" },
+        model.Chat { id: "demo-team", name: "Team Project", kind: .Group, last_activity: 1700000200, unread: 5, preview: "Release checklist is ready" },
+        model.Chat { id: "demo-carol", name: "Carol Example", last_activity: 1699999900, unread: 1, favorite: true, preview: "Photo from the trip" },
+    ]
+    let messages: Vec<model.Message> = [
+        model.Message { id: "m2", chat: "demo-alice", from_me: true, sender: "You", text: "Yes, see you then.", timestamp: 1700000300, delivery: .Read },
+        model.Message { id: "m1", chat: "demo-alice", sender: "Alice Example", text: "Hi! Are we still on for nine?", timestamp: 1700000200 },
+        model.Message { id: "m3", chat: "demo-team", sender: "Dana Example", text: "Release checklist is ready", timestamp: 1700000200 },
+        model.Message { id: "m4", chat: "demo-bob", sender: "Bob Example", text: "Thanks!", timestamp: 1700000100 },
+    ]
+    State { store: model.Store { chats, messages }, selected: .Some("demo-alice") }
+}
+
+fn State.queue(mut s: State, move command: protocol.Command) -> u64 {
+    s.last_id += 1
+    // Without a backend nothing would ever empty the queue.
+    if !(s.link is .Offline) { s.outbox.push(Outgoing { id: s.last_id, command: move command }) }
+    s.last_id
+}
+
+pub fn local_id(id: u64) -> str { "local-${id}" }
+
+pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .SelectPage(page) => s.page = page
+        .SelectChat(id) => {
+            if s.store.find_chat(id) is .None { return }
+            s.store.mark_read(id)
+            let _ = s.queue(.SelectChat { chat: id.clone() })
+            s.selected = .Some(id)
+        }
+        .CloseChat => s.selected = .None
+        .SetFilter(filter) => s.filter = filter
+        .QueryChanged(text) => s.query = text
+        .DraftChanged(text) => s.draft = text
+        .Send => send_draft(mut s)
+        .ToggleTheme => s.theme = if s.theme is .Dark { .Light } else { .Dark }
+        .DismissNotice => s.notice = .None
+        .Quit => cmds.quit()
+    }
+}
+
+fn send_draft(mut s: State) {
+    if s.link is .Connecting | .Closed {
+        s.notice = .Some("Not connected. The draft was kept.")
+        return
+    }
+    let chat = match s.selected { .Some(id) => id.clone(), .None => { return } }
+    let local = local_id(s.last_id + 1)
+    let refused: Option<model.SendError> = try { s.store.send_text(chat, s.draft, local)?; .None } catch {
+        model.SendError.UnknownChat => .Some(.UnknownChat)
+        model.SendError.ReadOnlyChat => .Some(.ReadOnlyChat)
+        model.SendError.EmptyText => .Some(.EmptyText)
+    }
+    match refused {
+        .None => {
+            let text = s.draft.clone()
+            let _ = s.queue(.SendText { chat, text, client_id: local })
+            s.draft = ""
+            s.notice = .None
+        }
+        .Some(.UnknownChat) => s.notice = .Some("This chat no longer exists.")
+        .Some(.ReadOnlyChat) => s.notice = .Some("Only its owner can post in this channel.")
+        .Some(.EmptyText) => {}
+    }
+}
+
+/// Folds one backend event into the state.
+pub fn apply(mut s: State, move envelope: protocol.EventEnvelope) {
+    let command_id = envelope.command_id
+    if command_id is .Some(id) { if id > s.answered { s.answered = id } }
+    match move envelope.event {
+        .Ready => s.link = .Ready
+        .Snapshot { chats } => {
+            s.store.put_snapshot(chats)
+            if s.selected is .Some(id) {
+                if s.store.find_chat(id) is .None {
+                    s.selected = .None
+                    // Written for a chat that may no longer be seen.
+                    s.draft = ""
+                }
+            }
+        }
+        .ChatUpdated { chat } => s.store.put_chat(chat)
+        .Messages { chat, messages } => s.store.put_history(chat, messages)
+        .MessageUpdated { client_id, message } => s.store.put_message(client_id, message)
+        .MessageDeleted { chat, id } => s.store.remove_message(chat, id)
+        .Error { code } => {
+            // An unconfirmed message may have gone out, so it is not "Not sent".
+            if !(code is .Unconfirmed) {
+                if command_id is .Some(id) { s.store.mark_failed(local_id(id)) }
+            }
+            if code is .WorkerFailed { s.link = .Closed }
+            s.notice = .Some(error_text(code))
+        }
+        .Stopped => s.link = .Closed
+    }
+}
+
+/// Marks a command that never reached the backend.
+pub fn undelivered(mut s: State, id: u64, reason: str) {
+    s.answered = id
+    s.store.mark_failed(local_id(id))
+    s.notice = .Some(reason.clone())
+}
+
+fn error_text(code: protocol.ErrorCode) -> str {
+    match code {
+        .UnknownChat => "This chat no longer exists."
+        .ReadOnlyChat => "Only its owner can post in this channel."
+        .EmptyText => "The message was empty."
+        .TextTooLong => "The message is too long."
+        .EventTooLarge => "The backend's answer was too large."
+        .Unavailable => "Not available while offline."
+        .Unconfirmed => "The backend did not confirm the message. It may have been sent."
+        .WorkerFailed => "The backend stopped unexpectedly."
+    }
+}
+
+fn palette(s: State) -> ui.Theme {
+    if s.theme is .Light { ui.Theme.light() } else { ui.Theme.dark() }
+}
+
+fn page_label(page: Page) -> str {
+    match page {
+        .Chats => "Chats"
+        .Calls => "Calls"
+        .Updates => "Updates"
+        .Communities => "Communities"
+        .Settings => "Settings"
+    }
+}
+
+fn filter_label(filter: model.ChatFilter) -> str {
+    match filter { .All => "All", .Unread => "Unread", .Groups => "Groups", .Favorites => "Favorites" }
+}
+
+fn link_label(link: Link) -> str {
+    match link {
+        .Offline => "Demo data"
+        .Connecting => "Connecting"
+        .Ready => "Backend ready"
+        .Closed => "Disconnected"
+    }
+}
+
+fn delivery_label(d: model.Delivery) -> str {
+    match d {
+        .Sending => "Sending", .Sent => "Sent", .Delivered => "Delivered", .Read => "Read"
+        .Failed => "Not sent"
+    }
+}
+
+fn query_changed(move text: str) -> Msg { .QueryChanged(text) }
+fn draft_changed(move text: str) -> Msg { .DraftChanged(text) }
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let t = palette(s)
+    let narrow = v.width() < NARROW
+    let root = v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.text), pad: ui.Insets.all(12.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let muted = v.style(ui.Style { color: .Some(t.muted) })
+    v.col("root", ui.Box { h: .Fill, gap: 10.0, style: root }) { mut v =>
+        v.row("header", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+            v.text("title", "ZapFast × Blood", title)
+            v.text("link", link_label(s.link), muted)
+            v.space()
+            v.text("unread", "${s.store.total_unread()} unread", muted)
+            v.button("theme", if s.theme is .Dark { "Light" } else { "Dark" }, .ToggleTheme)
+        }
+        if s.notice is .Some(text) {
+            v.row("notice", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+                v.text("text", text, v.style(ui.Style { color: .Some(t.accent) }))
+                v.button("dismiss", "Dismiss", .DismissNotice)
+            }
+        }
+        v.row("body", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+            draw_rail(s, t, mut v)
+            if s.page is .Chats {
+                if !narrow || s.selected is .None { draw_list(s, t, narrow, mut v) }
+                if !narrow || s.selected is .Some(_) { draw_chat(s, t, narrow, mut v) }
+            } else {
+                v.text("placeholder", "${page_label(s.page)} is not part of this experiment.", muted)
+            }
+        }
+    }
+}
+
+/// Without it a field looks like plain text until it has the focus.
+fn field_style(t: ui.Theme) -> ui.Style {
+    ui.Style { bg: .Some(t.surface), color: .Some(t.text), radius: 8.0 }
+}
+
+fn draw_rail(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
+    let current = v.style(ui.Style { bg: .Some(t.surface), color: .Some(t.text), radius: 8.0 })
+    let other = v.style(ui.Style { color: .Some(t.muted), radius: 8.0 })
+    v.col("rail", ui.Box { w: .Fixed(104.0), h: .Fill, gap: 6.0 }) { mut v =>
+        for page in [Page.Chats, Page.Calls, Page.Updates, Page.Communities, Page.Settings] {
+            let label = page_label(page)
+            v.button_box(label, label, .Fill, .Fixed(32.0), if page == s.page { current } else { other }, .SelectPage(page))
+        }
+        v.space()
+        v.button_box("quit", "Quit", .Fill, .Fixed(32.0), other, .Quit)
+    }
+}
+
+fn draw_list(s: State, t: ui.Theme, narrow: bool, mut v: ui.View<Msg>) {
+    let muted = v.style(ui.Style { color: .Some(t.muted) })
+    let name = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let field = v.style(field_style(t))
+    let badge = v.style(ui.Style { color: .Some(t.accent), font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD) })
+    let row = ui.Style { radius: 8.0, pad: ui.Insets.all(8.0), hover_bg: .Some(t.surface), clip_children: true }
+    let plain = v.style(row)
+    let chosen = v.style(ui.Style { bg: .Some(t.surface), ..row })
+    let chip = v.style(ui.Style { color: .Some(t.muted), radius: 8.0 })
+    let chip_on = v.style(ui.Style { color: .Some(t.text), bg: .Some(t.border), radius: 8.0 })
+    let width = if narrow { ui.Sizing.Fill } else { ui.Sizing.Fixed(300.0) }
+    v.col("list", ui.Box { w: width, h: .Fill, gap: 8.0 }) { mut v =>
+        v.field("search", "Search chats", s.query, ui.FieldSpec { style: field }, query_changed)
+        v.row("filters", ui.Box { gap: 6.0 }) { mut v =>
+            for f in [model.ChatFilter.All, model.ChatFilter.Unread, model.ChatFilter.Groups, model.ChatFilter.Favorites] {
+                let label = filter_label(f)
+                v.button_styled(label, label, if f == s.filter { chip_on } else { chip }, .SetFilter(f))
+            }
+        }
+        let rows = s.store.visible_chats(s.filter, s.query)
+        if rows.is_empty() {
+            v.text("none", if s.store.chats.is_empty() { "No chats yet." } else { "No chats match." }, muted)
+        }
+        v.scroll("chats", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
+            for ix in rows {
+                let c = s.store.chats[ix]
+                let is_open = if s.selected is .Some(id) { id == c.id } else { false }
+                v.col(c.id, ui.Box { gap: 2.0, style: if is_open { chosen } else { plain } }) { mut v =>
+                    v.on_click(.SelectChat(c.id.clone()))
+                    v.row("top", ui.Box { gap: 6.0 }) { mut v =>
+                        v.text("name", c.name, name)
+                        v.space()
+                        if c.unread > 0 { v.text("unread", "${c.unread}", badge) }
+                    }
+                    v.text_box("preview", c.preview, .Fill, .Fixed(18.0), muted)
+                }
+            }
+        }
+    }
+}
+
+fn draw_chat(s: State, t: ui.Theme, narrow: bool, mut v: ui.View<Msg>) {
+    let muted = v.style(ui.Style { color: .Some(t.muted) })
+    let title = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let ink = v.style(ui.Style { color: .Some(t.text) })
+    let small = v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, ui.FACE_REGULAR) })
+    let field = v.style(field_style(t))
+    let bubble = ui.Style { radius: 10.0, pad: ui.Insets.all(8.0) }
+    let theirs = v.style(ui.Style { bg: .Some(t.surface), ..bubble })
+    let mine = v.style(ui.Style { bg: .Some(t.border), ..bubble })
+    v.col("chat", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
+        let open: Option<u64> = match s.selected { .Some(id) => s.store.find_chat(id), .None => .None }
+        let .Some(at) = open else {
+            v.text("none", "Choose a chat to read it.", muted)
+            return
+        }
+        let chat = s.store.chats[at]
+        v.row("title", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            if narrow { v.button("back", "Back", .CloseChat) }
+            v.text("name", chat.name, title)
+        }
+        v.scroll("messages", ui.Box { h: .Fill, gap: 6.0 }) { mut v =>
+            let rows = s.store.messages_in(chat.id)
+            if rows.is_empty() { v.text("empty", "No messages here yet.", muted) }
+            for ix in rows {
+                let m = s.store.messages[ix]
+                v.row(m.id, ui.Box {}) { mut v =>
+                    if m.from_me { v.space() }
+                    v.col("bubble", ui.Box { w: .Hug, max_w: 460.0, gap: 2.0, style: if m.from_me { mine } else { theirs } }) { mut v =>
+                        if !m.from_me { v.text("who", m.sender, small) }
+                        v.text("text", m.text, ink)
+                        if m.from_me { v.text("state", delivery_label(m.delivery), small) }
+                    }
+                }
+            }
+        }
+        if chat.kind is .Channel {
+            v.text("readonly", "Only its owner can post in this channel.", muted)
+        } else {
+            v.row("composer", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.field("draft", "Message", s.draft, ui.FieldSpec { style: field }, draft_changed)
+                v.on_key(.Enter, ui.Mods {}, .Send)
+                v.button("send", "Send", .Send)
+            }
+        }
+    }
+}

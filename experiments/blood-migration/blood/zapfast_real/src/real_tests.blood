@@ -1,0 +1,156 @@
+/// The window driven over the application's backend: first a scripted stand-in
+/// that can accept a message, then the real one on an invented, offline account.
+namespace zapfast_real
+
+fn open_rehearsal() -> zapfast_bridge.Bridge needs { Real } fails { zapfast_bridge.BridgeError } {
+    let id: u64 = 0
+    zapfast_bridge.check(Real.open_rehearsal(mut id))?
+    zapfast_bridge.Bridge { id }
+}
+
+struct Desk { w: ui.Scene<zapfast_poc.Msg>, s: zapfast_poc.State, b: zapfast_bridge.Bridge }
+
+fn desk(b: zapfast_bridge.Bridge) -> Desk {
+    let w = ui.Scene.open<zapfast_poc.Msg>(256u64, 980.0, 620.0)
+    w.prefer(.Instant)
+    Desk { w, s: zapfast_poc.State { link: .Connecting }, b }
+}
+
+/// Runs turns until `done`, or fails after twenty seconds: the real archive
+/// has to be unlocked first.
+fn Desk.until(mut d: Desk, done: |zapfast_poc.State| -> bool) -> bool needs { zapfast_bridge.Zfb, std.sys.Clock } {
+    for _ in 0..20000u64 {
+        let _ = zapfast_bridge.sync(mut d.s, d.b)
+        if done(d.s) { return true }
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
+    false
+}
+
+fn Desk.click(mut d: Desk, move msg: zapfast_poc.Msg) {
+    ui.dispatch_with(mut d.w, mut d.s, move msg, zapfast_poc.draw, zapfast_poc.on_owned)
+}
+
+fn Desk.type_and_send(mut d: Desk, text: str) {
+    d.click(.DraftChanged(text.clone()))
+    d.click(.Send)
+}
+
+fn Desk.shows_message(mut d: Desk, id: str) -> bool {
+    let sh = ui.FakeShell {}
+    d.w.invalidate()
+    let _ = d.w.step_with(d.s, mut sh, ui.OutlineText {}, zapfast_poc.draw)
+    d.w.slab.shown.find(ui.key("root").child("body").child("chat").child("messages").child(id)) is .Some(_)
+}
+
+fn delivery_of(s: zapfast_poc.State, id: str) -> Option<zapfast_poc.model.Delivery> {
+    match s.store.find_message(id) {
+        .Some(ix) => .Some(s.store.messages[ix].delivery)
+        .None => .None
+    }
+}
+
+fn idle(s: zapfast_poc.State) -> bool { !s.is_waiting() && s.outbox.is_empty() }
+
+fn settled(s: zapfast_poc.State) -> bool {
+    if !idle(s) { return false }
+    for m in s.store.messages { if m.id.starts_with("S") && !(m.delivery is .Delivered) { return false } }
+    true
+}
+
+test "history, updates, sends, refusals, deletion, lock and shutdown over the adapter" {
+    provide { zapfast_bridge.Zfb, Real, std.sys.Clock.Live } {
+        let d = desk(open_rehearsal()?)
+        assert d.until({ s => s.link == .Ready && s.store.chats.len() == 2 })
+        assert d.s.store.total_unread() == 2
+
+        d.click(.SelectChat("alice"))
+        // One of the three arrived while the page was being read.
+        assert d.until({ s => idle(s) && s.store.messages_in("alice").len() == 3 })
+        assert d.shows_message("A1") && d.shows_message("A3")
+        assert d.s.store.total_unread() == 0
+
+        // Equal texts sent together, and the backend stays silent about the
+        // first: its row must not take the second's place.
+        d.type_and_send("say this twice")
+        d.type_and_send("say this twice")
+        assert d.until(settled)
+        assert delivery_of(d.s, "local-2") == .Some(.Sending)
+        assert delivery_of(d.s, "local-3") is .None
+        assert d.s.store.messages_in("alice").len() == 5
+
+        d.type_and_send("same")
+        d.type_and_send("same")
+        assert d.until(settled)
+        assert delivery_of(d.s, "local-4") is .None && delivery_of(d.s, "local-5") is .None
+        assert d.s.store.messages_in("alice").len() == 7
+
+        d.type_and_send("refuse this")
+        assert d.until(settled)
+        assert delivery_of(d.s, "local-6") == .Some(.Failed) && d.s.notice is .Some(_)
+
+        d.type_and_send("delete the first")
+        assert d.until(settled)
+        assert !d.shows_message("A1") && d.shows_message("A2")
+
+        d.type_and_send("lock this chat")
+        assert d.until({ s => idle(s) && s.store.chats.len() == 1 })
+        assert d.s.selected is .None && d.s.store.messages.is_empty()
+
+        d.click(.SelectChat("bob"))
+        assert d.until({ s => idle(s) && s.store.messages_in("bob").len() == 1 })
+        d.type_and_send("clear this chat")
+        assert d.until({ s => settled(s) && s.store.find_message("B1") is .None })
+        assert d.s.store.messages_in("bob").len() == 1
+
+        d.b.request_stop()?
+        assert d.until({ s => s.link == .Closed })
+        d.b.close()?
+    }
+}
+
+const ALICE: str = "15550100@s.whatsapp.net"
+const BOB: str = "15550101@s.whatsapp.net"
+const LOCKED: str = "15550199@s.whatsapp.net"
+
+test "the real backend shows its encrypted archive, refuses to send offline, and stops" {
+    provide { zapfast_bridge.Zfb, Real, std.sys.Clock.Live, std.sys.SystemEnv } {
+        let .Some(dir) = std.sys.Env.var("ZAPFAST_ACCOUNT") else { assert false; return }
+        let d = desk(open_account(dir)?)
+        assert d.until({ s => s.link == .Ready && s.store.chats.len() == 3 })
+        assert d.s.store.find_chat(LOCKED) is .None
+        assert d.s.store.total_unread() == 2
+
+        d.click(.SelectChat(ALICE))
+        assert d.until({ s => idle(s) && s.store.messages_in(ALICE).len() == 12 })
+        let rows = d.s.store.messages_in(ALICE)
+        assert d.s.store.messages[rows[0]].text == "Archived message 1 of 12"
+        assert d.s.store.messages[rows[11]].text == "Archived message 12 of 12"
+        assert d.shows_message("SEED-0-11")
+
+        // Twice the same, so the refusals have to be told apart too.
+        d.type_and_send("this goes nowhere")
+        d.type_and_send("this goes nowhere")
+        assert d.until(idle)
+        assert delivery_of(d.s, "local-2") == .Some(.Failed) && delivery_of(d.s, "local-3") == .Some(.Failed)
+
+        // Asked for by its id, the locked chat still does not exist.
+        d.b.send(100, .SelectChat { chat: LOCKED })?
+        d.s.last_id = 100
+        d.s.notice = .None
+        assert d.until(idle)
+        assert d.s.notice is .Some(_) && d.s.store.messages_in(LOCKED).is_empty()
+
+        d.click(.SelectChat(BOB))
+        assert d.until({ s => idle(s) && s.store.messages_in(BOB).len() == 3 })
+        d.b.close()?
+
+        // Opened again, the archive kept the read mark and not the refused text.
+        let again = desk(open_account(dir)?)
+        assert again.until({ s => s.link == .Ready && s.store.chats.len() == 3 })
+        assert again.s.store.total_unread() == 0
+        again.click(.SelectChat(ALICE))
+        assert again.until({ s => idle(s) && s.store.messages_in(ALICE).len() == 12 })
+        again.b.close()?
+    }
+}
