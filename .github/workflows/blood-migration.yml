@@ -30,10 +30,27 @@ jobs:
           mkdir -p "$HOME/blood" && tar xzf blood-0.0.19-linux-x86_64.tar.gz -C "$HOME/blood"
           rm blood-0.0.19-linux-x86_64.tar.gz
           dirname "$(find "$HOME/blood" -name blood -type f | head -1)" >> "$GITHUB_PATH"
-      - name: Lock
+      - name: Install the UI's native libraries
         run: |
-          cd experiments/blood-migration/blood
-          blood pkg lock > /tmp/lock.log 2>&1 || { t=$(cat /tmp/lock.log); echo "::error title=lock::${t//$'\n'/%0A}"; exit 1; }
-          echo "::notice title=LOCK::$(gzip -9c package.lock | base64 -w0)"
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends libwayland-dev libfreetype-dev libharfbuzz-dev \
+            libfontconfig-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-x11-dev mesa-vulkan-drivers \
+            xvfb xdotool imagemagick fonts-dejavu-core
+          curl -fsSLO https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip
+          echo "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a  wgpu-linux-x86_64-release.zip" | sha256sum -c
+          sudo unzip -q wgpu-linux-x86_64-release.zip 'include/*' 'lib/*' -d /usr/local && sudo ldconfig
+          rm wgpu-linux-x86_64-release.zip
       - name: Validate
-        run: experiments/blood-migration/scripts/validate.sh rust-build blood-check blood-test blood-build
+        run: experiments/blood-migration/scripts/validate.sh rust-build blood-check blood-test blood-lint blood-build native-window
+      - name: DEV shots
+        if: always()
+        run: |
+          cd experiments/blood-migration/target/validate
+          (cat native/*.log; ls -l native /usr/local/lib /usr/local/include/webgpu; ldd zapfast-bridge | head -40) > /tmp/d.txt 2>&1
+          t=$(tail -c 3500 /tmp/d.txt); echo "::notice title=diag::${t//$'\n'/%0A}"
+          for n in 1-open 2-sent; do
+            convert native/$n.png -colors 24 -depth 8 -define png:compression-level=9 /tmp/$n.png
+            b=$(base64 -w0 /tmp/$n.png)
+            for i in 0 1 2 3; do [ -n "${b:$((i*30000)):30000}" ] && echo "::notice title=SHOT-$n-$i::${b:$((i*30000)):30000}"; done
+          done
+          true

@@ -1,5 +1,6 @@
 /// The ZapFast window in Blood: model, messages, state and drawing. It has no
-/// native code of its own; `zapfast_bridge` connects it to Rust.
+/// native code of its own (`ffi` only lets `main` open a window);
+/// `zapfast_bridge` connects it to Rust.
 Package {
     name: "zapfast_poc"
     src: "src"
@@ -7,6 +8,7 @@ Package {
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
     ]
+    ffi: Ffi { symbols: [] }
     batches: [
         Batch { name: "zapfast_poc", include: ["zapfast_poc/src/*.blood"], exclude: ["zapfast_poc/src/*_tests.blood"] }
         Batch { name: "tests", marks: [.Test], include: ["zapfast_poc/src/*_tests.blood"] }

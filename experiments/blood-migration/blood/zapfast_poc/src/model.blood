@@ -60,13 +60,10 @@ pub fn matches_filter(c: Chat, filter: ChatFilter) -> bool {
 /// Whether the chat's name or preview contains `query`, ignoring case. A blank
 /// query matches everything.
 pub fn matches_query(c: Chat, query: str) -> bool {
-    let needle = std.text.trim(query)
+    // `std.text.find_fold_from` folds ASCII only, which would miss "É".
+    let needle = std.text.lower(std.text.trim(query))
     if needle.is_empty() { return true }
-    contains_fold(c.name, needle) || contains_fold(c.preview, needle)
-}
-
-fn contains_fold(text: str, needle: str) -> bool {
-    (try std.text.find_fold_from(text, needle, 0)).ok() is .Some(_)
+    std.text.lower(c.name).contains(needle) || std.text.lower(c.preview).contains(needle)
 }
 
 /// Rows of `s.chats` to list: those passing both the filter and the search,

@@ -10,7 +10,10 @@ fn open(width: f32) -> Screen {
     Screen { w, sh: ui.FakeShell {} }
 }
 
+/// Draws `s`. Backend events change it behind the scene's back, hence the
+/// invalidation, which the real loop does through `Runner.invalidate_all`.
 fn Screen.step(mut c: Screen, s: State) {
+    c.w.invalidate()
     let _ = c.w.step_with(s, mut c.sh, ui.OutlineText {}, draw)
 }
 

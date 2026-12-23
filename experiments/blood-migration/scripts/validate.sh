@@ -26,6 +26,7 @@ stage blood-check "blood"
 stage blood-test "blood clang cargo"
 stage blood-lint "blood"
 stage blood-build "blood clang cargo"
+stage native-window "blood clang cargo Xvfb xdotool import compare"
 
 run_rust-fmt() { cd "$root/bridge/rust" && cargo fmt --check; }
 run_rust-clippy() { cd "$root/bridge/rust" && cargo clippy $locked --all-targets -- -D warnings; }
@@ -56,6 +57,58 @@ run_blood-build() {
     blood build zapfast_poc.main -o "$work/zapfast-poc" &&
     blood build zapfast_bridge.main -o "$work/zapfast-bridge" &&
     ls -l "$work/zapfast-poc" "$work/zapfast-bridge"
+}
+
+# Opens the real window on a virtual display and uses it with real input. It
+# proves the renderer, event loop and bridge run natively; how it looks is for
+# a person to judge from the screenshots left in $work.
+run_native-window() {
+  local shots=$work/native window app
+  rm -rf "$shots" && mkdir -p "$shots"
+  Xvfb :97 -screen 0 1100x720x24 -nolisten tcp >"$shots/xvfb.log" 2>&1 &
+  local display=$!
+  trap 'kill $app $display 2>/dev/null' RETURN
+  export DISPLAY=:97
+  unset WAYLAND_DISPLAY
+  sleep 1
+  "$work/zapfast-bridge" >"$shots/app.log" 2>&1 &
+  app=$!
+  for _ in $(seq 100); do
+    window=$(xdotool search --name '^ZapFast' 2>/dev/null | head -1)
+    [ -n "$window" ] && break
+    kill -0 $app 2>/dev/null || break
+    sleep 0.1
+  done
+  if [ -z "$window" ]; then
+    echo "no window appeared"
+    cat "$shots/app.log"
+    return 1
+  fi
+  sleep 2
+  xdotool getwindowgeometry "$window"
+  import -window "$window" "$shots/1-open.png"
+  # The second chat row, then the composer.
+  xdotool mousemove --window "$window" 260 250 click 1
+  sleep 1
+  xdotool mousemove --window "$window" 600 585 click 1
+  sleep 0.5
+  xdotool type --delay 30 "hello from a real window"
+  xdotool key Return
+  sleep 1
+  import -window "$window" "$shots/2-sent.png"
+  kill -0 $app || { echo "the window died"; cat "$shots/app.log"; return 1; }
+  compare -metric AE "$shots/1-open.png" "$shots/2-sent.png" null: 2>"$shots/changed"
+  echo "pixels changed by using it: $(cat "$shots/changed")"
+  [ "$(cut -d' ' -f1 "$shots/changed")" != 0 ] || return 1
+  # The rail's Quit button.
+  xdotool mousemove --window "$window" 60 590 click 1
+  for _ in $(seq 50); do kill -0 $app 2>/dev/null || break; sleep 0.1; done
+  if kill -0 $app 2>/dev/null; then echo "Quit did not close it"; return 1; fi
+  wait $app
+  local code=$?
+  cat "$shots/app.log"
+  echo "exit status: $code"
+  return $code
 }
 
 # GitHub keeps job logs where some readers cannot reach; annotations are not.

@@ -52,6 +52,7 @@ test "the window's whole workflow runs over the Rust worker" {
         let top = s.store.visible_chats(.All, "")
         assert s.store.chats[top[0]].id == "demo-bob"
 
+        w.invalidate()
         let _ = w.step_with(s, mut sh, ui.OutlineText {}, zapfast_poc.draw)
         let drawn = ui.key("root").child("body").child("chat").child("messages").child(last.id)
         assert w.slab.shown.find(drawn) is .Some(_)

@@ -8,6 +8,9 @@ pub fn on_owned(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds
     cmds
 }
 
-pub fn main() -> u8 needs { ui.WindowHost } {
-    ui.run("ZapFast × Blood (demo)", 980.0, 620.0, fixture(), draw, on_owned)
+/// Exits 2 when no window could be opened.
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        ui.run("ZapFast × Blood (demo)", 980.0, 620.0, fixture(), draw, on_owned)
+    }
 }
