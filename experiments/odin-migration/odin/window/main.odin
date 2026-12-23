@@ -69,6 +69,7 @@ text: Text
 Ticker :: struct {
 	waiting: bool,
 	stop:    bool,
+	changed: sync.Sema,
 }
 
 main :: proc() {os.exit(run())}
@@ -113,6 +114,7 @@ show :: proc(worker: u64) -> int {
 	ticking := thread.create_and_start_with_poly_data(&ticker, tick)
 	defer {
 		sync.atomic_store(&ticker.stop, true)
+		sync.sema_post(&ticker.changed)
 		thread.destroy(ticking)
 	}
 
@@ -125,7 +127,8 @@ show :: proc(worker: u64) -> int {
 		if bridge.sync(state, worker) {frames = SETTLE}
 		if frames > 0 {
 			app.view(ctx, state, rl.GetScreenWidth(), rl.GetScreenHeight())
-			sync.atomic_store(&ticker.waiting, app.is_waiting(state))
+			waiting := app.is_waiting(state)
+			if waiting != sync.atomic_exchange(&ticker.waiting, waiting) {sync.sema_post(&ticker.changed)}
 			frames -= 1
 			if frames > 0 || len(state.outbox) > 0 {glfwPostEmptyEvent()}
 			paint(ctx)
@@ -139,13 +142,9 @@ show :: proc(worker: u64) -> int {
 }
 
 tick :: proc(t: ^Ticker) {
-	since := time.tick_now()
 	for !sync.atomic_load(&t.stop) {
-		time.sleep(15 * time.Millisecond)
 		every := sync.atomic_load(&t.waiting) ? 15 * time.Millisecond : 250 * time.Millisecond
-		if time.tick_since(since) < every {continue}
-		since = time.tick_now()
-		glfwPostEmptyEvent()
+		if !sync.sema_wait_with_timeout(&t.changed, every) {glfwPostEmptyEvent()}
 	}
 }
 

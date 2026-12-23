@@ -105,30 +105,12 @@ jobs:
             piece=${piece//%/%25}
             echo "::notice title=comparison ($part)::${piece//$'\n'/%0A}"
           done
-      - name: DEV odin/3-sent
+      - name: DEV rust/3-sent
         if: always()
         run: |
           cd experiments/odin-migration/target/shots
-          convert odin/3-sent.png -resize 70% -colorspace gray -colors 8 -depth 4 /tmp/s.png && base64 -w0 /tmp/s.png > /tmp/s.b64
-          split -b 3900 -d /tmp/s.b64 /tmp/s.part.; n=0; for p in /tmp/s.part.*; do echo "::notice title=SHOT odin/3-sent $n::$(cat $p)"; n=$((n+1)); done; rm /tmp/s.part.*
-      - name: DEV odin-loaded
-        if: always()
-        run: |
-          cd experiments/odin-migration/target/shots
-          convert odin-loaded.png -resize 70% -colorspace gray -colors 8 -depth 4 /tmp/s.png && base64 -w0 /tmp/s.png > /tmp/s.b64
-          split -b 3900 -d /tmp/s.b64 /tmp/s.part.; n=0; for p in /tmp/s.part.*; do echo "::notice title=SHOT odin-loaded $n::$(cat $p)"; n=$((n+1)); done; rm /tmp/s.part.*
-      - name: DEV rust-loaded
-        if: always()
-        run: |
-          cd experiments/odin-migration/target/shots
-          convert rust-loaded.png -resize 70% -colorspace gray -colors 8 -depth 4 /tmp/s.png && base64 -w0 /tmp/s.png > /tmp/s.b64
-          split -b 3900 -d /tmp/s.b64 /tmp/s.part.; n=0; for p in /tmp/s.part.*; do echo "::notice title=SHOT rust-loaded $n::$(cat $p)"; n=$((n+1)); done; rm /tmp/s.part.*
-      - name: DEV blood-loaded
-        if: always()
-        run: |
-          cd experiments/odin-migration/target/shots
-          convert blood-loaded.png -resize 70% -colorspace gray -colors 8 -depth 4 /tmp/s.png && base64 -w0 /tmp/s.png > /tmp/s.b64
-          split -b 3900 -d /tmp/s.b64 /tmp/s.part.; n=0; for p in /tmp/s.part.*; do echo "::notice title=SHOT blood-loaded $n::$(cat $p)"; n=$((n+1)); done; rm /tmp/s.part.*
+          convert rust/3-sent.png -resize 70% -colorspace gray -colors 8 -depth 4 /tmp/s.png && base64 -w0 /tmp/s.png > /tmp/s.b64
+          split -b 3900 -d /tmp/s.b64 /tmp/s.part.; n=0; for p in /tmp/s.part.*; do echo "::notice title=SHOT rust/3-sent $n::$(cat $p)"; n=$((n+1)); done; rm /tmp/s.part.*
       - uses: actions/upload-artifact@v7
         if: always()
         with:

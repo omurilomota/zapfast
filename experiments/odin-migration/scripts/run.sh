@@ -52,17 +52,22 @@ build_worker() {
 
 # With the versions and patches the application is locked to: Cargo only adds
 # this crate's own entries to the copied lock.
-build_rust() {
+prepare_rust() {
   cd "$root/rust"
   mkdir -p .cargo && cp "$root/../../Cargo.lock" .
   sed -n '/^\[patch.crates-io\]/,/^\[target/{/^\[target/!p}' "$root/../../Cargo.toml" >.cargo/config.toml
   cargo fmt --check
   cargo clippy -q --release -- -D warnings
+  rm -rf target/release
+}
+build_rust() {
+  cd "$root/rust"
   cargo build -q --release
   cp target/release/bench "$bin/rust-bench"
   cp target/release/window "$bin/rust-window"
 }
 
+prepare_odin() { cd "$root/odin" && odin check window -vet -strict-style; }
 build_odin() {
   cd "$root/odin"
   odin build bench -o:speed -vet -strict-style -out:"$bin/odin-bench"
@@ -72,28 +77,36 @@ build_odin() {
 # `zapfast_compare` joins the scratch workspace that validate.sh makes out of
 # the frozen proof of concept. Its window takes no arguments, so the one with
 # many chats is another build.
-build_blood() {
+prepare_blood() {
   GITHUB_ACTIONS='' "$blood_experiment/scripts/validate.sh" blood-fetch blood-build
-  cp "$work/zapfast-bridge" "$bin/blood-window"
   cd "$work/ws"
   cp -r "$root/blood/zapfast_compare" .
   sed -i 's/members: \[/members: ["zapfast_compare", /' workspace.blood
+}
+build_blood() {
+  cd "$work/ws"
   blood build zapfast_compare.main -o "$bin/blood-bench"
+  blood build zapfast_bridge.main -o "$bin/blood-window"
+}
+finish_blood() {
+  cd "$work/ws"
   sed -i 's/open("")/open("{\\"v\\":1,\\"extra_chats\\":20000}")/' zapfast_bridge/src/main.blood
   grep -q 20000 zapfast_bridge/src/main.blood
   blood build zapfast_bridge.main -o "$bin/blood-window-loaded"
 }
 
-# Every build starts clean, so its time can be compared.
+# What is timed is the benchmark and the window, with the toolkit they use:
+# nothing already built in Rust and Odin, but Blood keeps a cache of its own.
 run_build() {
   local name from
   build_worker
-  rm -rf "$root/rust/target/release"
   for name in rust odin blood; do
+    ("prepare_$name")
     from=$(date +%s%N)
     ("build_$name")
     printf 'value\tbuild_ms\t%s\n' $((($(date +%s%N) - from) / 1000000)) >"$results/build-$name.tsv"
   done
+  (finish_blood)
 }
 
 run_test() {
@@ -211,6 +224,7 @@ run_window() {
   unset WAYLAND_DISPLAY
   mkdir -p "$out/shots"
   use_window odin 150 165 600 598 940 18
+  use_window rust 55 133 500 602 208 12
   measure_window rust
   measure_window blood
   measure_window odin
