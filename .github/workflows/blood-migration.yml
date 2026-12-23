@@ -32,7 +32,8 @@ jobs:
           dirname "$(find "$HOME/blood" -name blood -type f | head -1)" >> "$GITHUB_PATH"
       - name: Lock
         run: |
-          cd experiments/blood-migration/blood && blood pkg lock
+          cd experiments/blood-migration/blood
+          blood pkg lock > /tmp/lock.log 2>&1 || { t=$(cat /tmp/lock.log); echo "::error title=lock::${t//$'\n'/%0A}"; exit 1; }
           echo "::notice title=LOCK::$(gzip -9c package.lock | base64 -w0)"
       - name: Validate
         run: experiments/blood-migration/scripts/validate.sh rust-build blood-check blood-test blood-build
