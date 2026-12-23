@@ -1,0 +1,31 @@
+# Validates experiments/blood-migration only. The product's own jobs live in
+# ci.yml and are untouched.
+name: Blood migration experiment
+
+on:
+  push:
+    branches: ["arena/**"]
+    paths:
+      - "experiments/blood-migration/**"
+      - ".github/workflows/blood-migration.yml"
+  pull_request:
+    paths:
+      - "experiments/blood-migration/**"
+      - ".github/workflows/blood-migration.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  toolchain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Install Blood 0.0.19 and verify its checksum
+        run: |
+          curl -fsSLO https://github.com/anomalyco/blood/releases/download/v0.0.19/blood-0.0.19-linux-x86_64.tar.gz
+          echo "1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8  blood-0.0.19-linux-x86_64.tar.gz" | sha256sum -c
+          mkdir -p "$HOME/blood" && tar xzf blood-0.0.19-linux-x86_64.tar.gz -C "$HOME/blood"
+          find "$HOME/blood" -maxdepth 3 | head -40
+          "$(find "$HOME/blood" -name blood -type f | head -1)" --version
