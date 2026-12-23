@@ -58,7 +58,8 @@ run_blood-lint() { cd "$root/blood" && blood lint zapfast_poc && blood lint zapf
 # Blood 0.0.19 cannot compile `ui`'s Linux window when `ui` is a fetched
 # dependency (anomalyco/blood#229). It can when `ui` is a workspace member, as
 # in Blood's own examples, so tests and programs are built in a scratch
-# workspace holding the unmodified packages that `blood pkg fetch` verified.
+# workspace holding the packages that `blood pkg fetch` verified. Only their
+# `test_deps` go: they would pull in more packages for tests not run here.
 workspace() {
   rm -rf "$work/ws" && mkdir -p "$work/ws" && cp -r "$root/blood/zapfast_poc" "$root/blood/zapfast_bridge" "$work/ws" || return 1
   sed -i 's/, source: \.Blood//; s/, allow_callbacks: \[[^]]*\]//' "$work/ws"/zapfast_*/package.blood
@@ -67,6 +68,7 @@ workspace() {
     mkdir -p "$work/ws/$path" && cp -r "$root/blood/.blood/pkgs/$hash/." "$work/ws/$path" || return 1
     members+=", \"$path\""
   done < <(sed -n 's/^ *hash: "blake3:\(.*\)"/\1/p; s/^ *path: "\(.*\)"/\1/p' "$root/blood/package.lock" | paste -d' ' - - | sort -k2)
+  find "$work/ws/pkg" -name package.blood -exec sed -i '/^ *test_deps:/d' {} +
   echo "Workspace { members: [$members] }" >"$work/ws/workspace.blood"
   cat "$work/ws/workspace.blood"
   cd "$work/ws"

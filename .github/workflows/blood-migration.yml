@@ -35,7 +35,8 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends libwayland-dev libfreetype-dev libharfbuzz-dev \
             libfontconfig-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-x11-dev mesa-vulkan-drivers \
-            xvfb xdotool imagemagick fonts-dejavu-core
+            xvfb xdotool imagemagick fonts-dejavu-core clang-19
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
           curl -fsSLO https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip
           echo "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a  wgpu-linux-x86_64-release.zip" | sha256sum -c
           sudo unzip -q wgpu-linux-x86_64-release.zip 'include/*' 'lib/*' -d /usr/local && sudo ldconfig
