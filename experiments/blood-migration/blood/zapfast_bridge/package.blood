@@ -1,0 +1,23 @@
+/// Runs the `zapfast_poc` window over the Rust worker in `bridge/rust`. Build
+/// that library first (`cargo build --release`): it is linked statically.
+Package {
+    name: "zapfast_bridge"
+    src: "src"
+    entry: "zapfast_bridge.main"
+    deps: [
+        Dep { name: "zapfast_poc" }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["zfb_*"]
+        linux: Link {
+            lib_dirs: ["../../bridge/rust/target/release"]
+            libs: ["zapfast_bridge", "gcc_s", "m"]
+        }
+    }
+    batches: [
+        Batch { name: "zapfast_bridge", include: ["zapfast_bridge/src/*.blood"], exclude: ["zapfast_bridge/src/*_tests.blood"] }
+        Batch { name: "tests", marks: [.Test], include: ["zapfast_bridge/src/*_tests.blood"] }
+    ]
+}

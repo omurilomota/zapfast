@@ -1,0 +1,39 @@
+namespace zapfast_bridge
+
+/// How long the loop sleeps between polls: briefly while an answer is due.
+fn poll_every(s: zapfast_poc.State) -> std.time.Duration {
+    if s.is_waiting() { std.time.millis(15) } else { std.time.millis(250) }
+}
+
+fn shell(s: zapfast_poc.State, mut sh: ui.app.Shell<ui.app.Main, zapfast_poc.Msg>) {
+    sh.window(ui.app.MAIN, "ZapFast × Blood", 980.0, 620.0)
+    if !(s.link is .Closed) { sh.every("poll", poll_every(s), .Tick) }
+}
+
+fn draw(_w: ui.app.Main, s: zapfast_poc.State, mut v: ui.View<zapfast_poc.Msg>) {
+    zapfast_poc.draw(s, mut v)
+}
+
+/// Exits 2 without a window and 3 without a worker.
+pub fn main() -> u8 {
+    provide { ui.WindowHost, Zfb } { run() }
+}
+
+fn run() -> u8 needs { ui.WindowHost, Zfb } {
+    let opened: Option<Bridge> = try { .Some(open("")?) } catch { BridgeError { .. } => .None }
+    let .Some(b) = opened else { return 3 }
+    let status = window(b)
+    let closed = try { b.close()?; true } catch { BridgeError { .. } => false }
+    if closed { status } else { 3 }
+}
+
+fn window(b: Bridge) -> u8 needs { ui.WindowHost, Zfb } {
+    let s = zapfast_poc.State { link: .Connecting }
+    let r = ui.app.Runner.open<ui.app.Main, zapfast_poc.Msg>()
+    defer r.close()
+    while r.next(mut s, shell, draw, zapfast_poc.on) {
+        if r.has_open_error(ui.app.MAIN) { return 2 }
+        if sync(mut s, b) { r.invalidate_all() }
+    }
+    0
+}

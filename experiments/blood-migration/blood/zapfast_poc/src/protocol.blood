@@ -47,8 +47,8 @@ pub fn encode_command(id: u64, move command: Command) -> str {
     std.json.encode(CommandEnvelope { v: VERSION, id, command: move command })
 }
 
-pub fn decode_event(text: str) -> EventEnvelope fails { DecodeError } {
-    let head = try { std.json.decode<Versioned>(text)? } catch { std.json.Bad { .. } => fail .Malformed }
+pub fn decode_event(json: [u8]) -> EventEnvelope fails { DecodeError } {
+    let head = try { std.json.decode_bytes<Versioned>(json)? } catch { std.json.Bad { .. } => fail .Malformed }
     if head.v != VERSION { fail .OtherVersion }
-    try { std.json.decode<EventEnvelope>(text)? } catch { std.json.Bad { .. } => fail .Malformed }
+    try { std.json.decode_bytes<EventEnvelope>(json)? } catch { std.json.Bad { .. } => fail .Malformed }
 }

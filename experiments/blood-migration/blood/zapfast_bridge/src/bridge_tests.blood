@@ -1,0 +1,114 @@
+/// Blood calling the Rust library for real: linked in, with its worker thread.
+namespace zapfast_bridge
+
+/// Runs turns until `done`, or fails after five seconds.
+fn until(mut s: zapfast_poc.State, b: Bridge, done: |zapfast_poc.State| -> bool) -> bool needs { Zfb, std.sys.Clock } {
+    for _ in 0..5000u64 {
+        let _ = sync(mut s, b)
+        if done(s) { return true }
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
+    false
+}
+
+fn status_of(result: std.Result<(), BridgeError>) -> i32 {
+    match result { .Ok(_) => 0, .Err(e) => e.status }
+}
+
+test "the smallest call returns the ABI version" {
+    provide { Zfb } { assert Zfb.abi_version() == 1 }
+}
+
+test "a refused configuration is an error, not a crash" {
+    provide { Zfb } {
+        let refused = try { let _ = open("{\"v\":9}")?; 0 } catch { BridgeError { status } => status }
+        assert refused == ERR_PROTOCOL
+    }
+}
+
+test "the window's whole workflow runs over the Rust worker" {
+    provide { Zfb, std.sys.Clock.Live } {
+        let b = open("{\"v\":1,\"delivery_delay_ms\":5}")?
+        let s = zapfast_poc.State { link: .Connecting }
+        let w = ui.Scene.open<zapfast_poc.Msg>(256u64, 980.0, 620.0)
+        w.prefer(.Instant)
+        let sh = ui.FakeShell {}
+        assert until(mut s, b, { s => s.store.chats.len() == 5 })
+        assert s.link == .Ready && s.store.total_unread() == 8
+
+        ui.dispatch_with(mut w, mut s, .SelectChat("demo-bob"), zapfast_poc.draw, zapfast_poc.on_owned)
+        assert until(mut s, b, { s => s.store.messages_in("demo-bob").len() == 2 })
+        ui.dispatch_with(mut w, mut s, .DraftChanged("olá from Blood 👋"), zapfast_poc.draw, zapfast_poc.on_owned)
+        ui.dispatch_with(mut w, mut s, .Send, zapfast_poc.draw, zapfast_poc.on_owned)
+        assert s.store.messages_in("demo-bob").len() == 3
+        assert s.store.messages[s.store.messages.len() - 1].delivery is .Sending
+
+        assert until(mut s, b, { s => s.store.messages[s.store.messages.len() - 1].delivery is .Delivered })
+        let rows = s.store.messages_in("demo-bob")
+        assert rows.len() == 3
+        let last = s.store.messages[rows[2]]
+        assert last.text == "olá from Blood 👋"
+        assert last.id.starts_with("mock-")
+        let top = s.store.visible_chats(.All, "")
+        assert s.store.chats[top[0]].id == "demo-bob"
+
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, zapfast_poc.draw)
+        let drawn = ui.key("root").child("body").child("chat").child("messages").child(last.id)
+        assert w.slab.shown.find(drawn) is .Some(_)
+        assert !s.is_waiting()
+        b.close()?
+    }
+}
+
+test "a command the worker refuses comes back as an error event" {
+    provide { Zfb, std.sys.Clock.Live } {
+        let b = open("")?
+        let s = zapfast_poc.State { link: .Connecting }
+        assert until(mut s, b, { s => s.link == .Ready })
+        b.send(41, .SelectChat { chat: "missing" })?
+        assert until(mut s, b, { s => s.notice is .Some(_) })
+        assert s.link == .Ready
+        b.close()?
+    }
+}
+
+test "stopping the worker closes the link, and a closed bridge is refused" {
+    provide { Zfb, std.sys.Clock.Live } {
+        let b = open("")?
+        let s = zapfast_poc.State { link: .Connecting }
+        assert until(mut s, b, { s => s.link == .Ready })
+        b.request_stop()?
+        assert until(mut s, b, { s => s.link == .Closed })
+        assert status_of(try b.send(1, .Refresh)) == ERR_CLOSED
+        b.close()?
+        assert status_of(try b.close()) == ERR_HANDLE
+        assert status_of(try b.send(1, .Refresh)) == ERR_HANDLE
+        s.link = .Ready
+        assert sync(mut s, b) && s.notice is .Some(_)
+    }
+}
+
+test "two workers keep their chats apart" {
+    provide { Zfb, std.sys.Clock.Live } {
+        let one = open("")?
+        let two = open("{\"v\":1,\"extra_chats\":7}")?
+        let a = zapfast_poc.State { link: .Connecting }
+        let c = zapfast_poc.State { link: .Connecting }
+        assert until(mut a, one, { s => s.store.chats.len() > 0 })
+        assert until(mut c, two, { s => s.store.chats.len() > 0 })
+        assert a.store.chats.len() == 5 && c.store.chats.len() == 12
+        one.close()?
+        two.send(1, .Refresh)?
+        two.close()?
+    }
+}
+
+test "many short lives leave nothing behind that stops the next" {
+    provide { Zfb } {
+        for _ in 0..50u64 {
+            let b = open("")?
+            b.send(1, .Refresh)?
+            b.close()?
+        }
+    }
+}

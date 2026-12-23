@@ -30,5 +30,9 @@ jobs:
           mkdir -p "$HOME/blood" && tar xzf blood-0.0.19-linux-x86_64.tar.gz -C "$HOME/blood"
           rm blood-0.0.19-linux-x86_64.tar.gz
           dirname "$(find "$HOME/blood" -name blood -type f | head -1)" >> "$GITHUB_PATH"
+      - name: Lock
+        run: |
+          cd experiments/blood-migration/blood && blood pkg lock
+          echo "::notice title=LOCK::$(gzip -9c package.lock | base64 -w0)"
       - name: Validate
-        run: experiments/blood-migration/scripts/validate.sh blood-check blood-test blood-build
+        run: experiments/blood-migration/scripts/validate.sh rust-build blood-check blood-test blood-build

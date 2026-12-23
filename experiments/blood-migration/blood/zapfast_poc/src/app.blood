@@ -42,7 +42,12 @@ pub struct State {
     pub outbox: Vec<Outgoing> = []
     /// The last command id used; ids double as local message ids.
     pub last_id: u64 = 0
+    /// The newest command the backend answered.
+    pub answered: u64 = 0
 }
+
+/// Whether the backend owes an answer, so it is worth polling often.
+pub fn State.is_waiting(s: State) -> bool { s.link is .Connecting || s.answered < s.last_id }
 
 /// Below this width the list and the conversation take turns.
 pub const NARROW: f32 = 680.0
@@ -123,6 +128,7 @@ fn send_draft(mut s: State) {
 /// Folds one backend event into the state.
 pub fn apply(mut s: State, move envelope: protocol.EventEnvelope) {
     let command_id = envelope.command_id
+    if command_id is .Some(id) { if id > s.answered { s.answered = id } }
     match move envelope.event {
         .Ready => s.link = .Ready
         .Snapshot { chats } => {
@@ -145,6 +151,7 @@ pub fn apply(mut s: State, move envelope: protocol.EventEnvelope) {
 
 /// Marks a command that never reached the backend.
 pub fn undelivered(mut s: State, id: u64, reason: str) {
+    s.answered = id
     s.store.mark_failed(local_id(id))
     s.notice = .Some(reason.clone())
 }

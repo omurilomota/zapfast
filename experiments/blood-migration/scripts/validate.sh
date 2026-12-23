@@ -23,9 +23,9 @@ stage c-smoke-asan "cargo clang"
 stage blood-version "blood"
 stage blood-load "blood"
 stage blood-check "blood"
-stage blood-test "blood clang"
+stage blood-test "blood clang cargo"
 stage blood-lint "blood"
-stage blood-build "blood clang"
+stage blood-build "blood clang cargo"
 
 run_rust-fmt() { cd "$root/bridge/rust" && cargo fmt --check; }
 run_rust-clippy() { cd "$root/bridge/rust" && cargo clippy $locked --all-targets -- -D warnings; }
@@ -46,8 +46,13 @@ run_blood-version() { blood --version | tee /dev/stderr | grep -q "^blood $blood
 run_blood-load() { cd "$root/blood" && blood load .; }
 run_blood-check() { cd "$root/blood" && blood check; }
 run_blood-test() { cd "$root/blood" && blood test; }
-run_blood-lint() { cd "$root/blood" && blood lint zapfast_poc; }
-run_blood-build() { cd "$root/blood" && blood build zapfast_poc.main -o "$work/zapfast-poc" && ls -l "$work/zapfast-poc"; }
+run_blood-lint() { cd "$root/blood" && blood lint zapfast_poc && blood lint zapfast_bridge; }
+run_blood-build() {
+  cd "$root/blood" &&
+    blood build zapfast_poc.main -o "$work/zapfast-poc" &&
+    blood build zapfast_bridge.main -o "$work/zapfast-bridge" &&
+    ls -l "$work/zapfast-poc" "$work/zapfast-bridge"
+}
 
 # GitHub keeps job logs where some readers cannot reach; annotations are not.
 annotate() { # title file
