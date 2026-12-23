@@ -1,0 +1,51 @@
+/// Headless tests for the PoC draw/on cycle, in the pattern of
+/// `pkg/ui/run_tests.blood`: `ui.Scene.open` + `ui.Window.headless`
+/// + `step_with` / `dispatch_with`. No window is opened.
+namespace zapfast_poc
+
+test "fixture starts on Chats with a selected chat and synthetic data" {
+    let s = fixture()
+    assert s.page == .Chats
+    assert s.selected == "demo-alice"
+    assert s.chats.len() == 5
+    assert s.messages.len() == 2
+    assert model.total_unread(s.chats) == 8
+}
+
+test "draw renders without trapping headlessly" {
+    let w = ui.Scene.open<Msg>(64u64, 900.0, 560.0)
+    let sh = ui.Window.headless(.Dark)
+    let s = fixture()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert w.node_count() > 0
+}
+
+test "dispatch Send appends a message and clears the draft" {
+    let w = ui.Scene.open<Msg>(64u64, 900.0, 560.0)
+    let s = fixture()
+    ui.dispatch_with(mut w, mut s, .DraftChanged("hello from the PoC"), draw, on)
+    assert s.draft == "hello from the PoC"
+    ui.dispatch_with(mut w, mut s, .Send, draw, on)
+    assert s.draft == ""
+    assert s.messages.len() == 3
+    let last = s.messages[2]
+    assert last.text == "hello from the PoC" && last.from_me && last.chat == "demo-alice"
+}
+
+test "dispatch SelectChat and ToggleTheme update state" {
+    let w = ui.Scene.open<Msg>(64u64, 900.0, 560.0)
+    let s = fixture()
+    ui.dispatch_with(mut w, mut s, .SelectChat("demo-team"), draw, on)
+    assert s.selected == "demo-team"
+    ui.dispatch_with(mut w, mut s, .ToggleTheme, draw, on)
+    assert s.theme == .Light
+    ui.dispatch_with(mut w, mut s, .ToggleTheme, draw, on)
+    assert s.theme == .Dark
+}
+
+test "Send with an empty draft is a no-op" {
+    let w = ui.Scene.open<Msg>(64u64, 900.0, 560.0)
+    let s = fixture()
+    ui.dispatch_with(mut w, mut s, .Send, draw, on)
+    assert s.messages.len() == 2
+}

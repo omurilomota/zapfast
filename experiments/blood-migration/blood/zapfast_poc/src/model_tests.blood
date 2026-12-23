@@ -1,0 +1,51 @@
+/// Unit tests for the pure PoC models. No UI, no I/O.
+namespace zapfast_poc.model
+
+fn sample_chats() -> Vec<ChatSummary> {
+    [
+        ChatSummary { id: "a", name: "Alice", last_activity: 300, unread: 2, favorite: true },
+        ChatSummary { id: "b", name: "Team", kind: .Group, last_activity: 200, unread: 5 },
+        ChatSummary { id: "c", name: "Bob", last_activity: 100, unread: 0 },
+    ]
+}
+
+test "chat_matches applies All, Unread, Groups and Favorites" {
+    let chats = sample_chats()
+    assert chat_matches(chats[0], .All) && chat_matches(chats[1], .All)
+    assert chat_matches(chats[0], .Unread) && chat_matches(chats[1], .Unread)
+    assert !chat_matches(chats[2], .Unread)
+    assert chat_matches(chats[1], .Groups) && !chat_matches(chats[0], .Groups)
+    assert chat_matches(chats[0], .Favorites) && !chat_matches(chats[1], .Favorites)
+}
+
+test "visible_chats filters and orders newest first" {
+    let all = visible_chats(sample_chats(), .All)
+    assert all.len() == 3 && all[0].id == "a" && all[1].id == "b" && all[2].id == "c"
+    let unread = visible_chats(sample_chats(), .Unread)
+    assert unread.len() == 2 && unread[0].id == "a" && unread[1].id == "b"
+    let groups = visible_chats(sample_chats(), .Groups)
+    assert groups.len() == 1 && groups[0].id == "b"
+}
+
+test "total_unread sums across chats" {
+    assert total_unread(sample_chats()) == 7
+    let empty: Vec<ChatSummary> = []
+    assert total_unread(empty) == 0
+}
+
+test "messages_for keeps only the selected chat, in order" {
+    let msgs: Vec<MessageRow> = [
+        MessageRow { id: "m1", chat: "a", text: "first" },
+        MessageRow { id: "m2", chat: "b", text: "other" },
+        MessageRow { id: "m3", chat: "a", text: "second" },
+    ]
+    let for_a = messages_for(msgs, "a")
+    assert for_a.len() == 2 && for_a[0].id == "m1" && for_a[1].id == "m3"
+    assert messages_for(msgs, "missing").is_empty()
+}
+
+test "send_text builds an outgoing Sending row for the chat" {
+    let row = send_text(ChatSummary { id: "a", name: "Alice" }, "hello", 42)
+    assert row.chat == "a" && row.text == "hello" && row.from_me
+    assert row.timestamp == 42 && row.status == .Sending
+}

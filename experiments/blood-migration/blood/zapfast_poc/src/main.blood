@@ -1,0 +1,162 @@
+/// ZapFast Phase 1 proof of concept: a native desktop window in Blood
+/// with a navigation rail, chat list, message pane and composer, all
+/// over synthetic data. No backend, no account, no WhatsApp traffic.
+/// Mirrors the shape of `pkg/ui/examples/checklist.blood` (ui.run,
+/// draw/on, State) and the ZapFast rail layout (src/ui/rail.rs: rail
+/// on the left of the chat list).
+namespace zapfast_poc
+
+@derive(Copy, Eq)
+pub enum Page { Chats, Calls, Updates, Communities, Settings }
+
+@derive(Copy, Eq)
+pub enum Msg {
+    SelectPage(Page)
+    SelectChat(str)
+    SetFilter(model.ChatFilter)
+    DraftChanged(str)
+    Send
+    ToggleTheme
+    Quit
+}
+
+pub struct State {
+    pub page: Page = .Chats
+    pub theme: model.ThemeChoice = .Dark
+    pub filter: model.ChatFilter = .All
+    pub chats: Vec<model.ChatSummary> = []
+    pub messages: Vec<model.MessageRow> = []
+    pub selected: str = ""
+    pub draft: str = ""
+    pub next_ts: i64 = 1700000000
+}
+
+/// Synthetic fixture: five chats, two messages in the first. No real
+/// names, numbers or content. Rebuilt on every fresh start.
+pub fn fixture() -> State {
+    let chats: Vec<model.ChatSummary> = [
+        model.ChatSummary { id: "demo-alice", name: "Alice Example", kind: .Direct, last_activity: 1700000300, unread: 2, favorite: true, last_summary: "See you at nine?" },
+        model.ChatSummary { id: "demo-team", name: "Team Project", kind: .Group, last_activity: 1700000200, unread: 5, last_summary: "Release checklist is ready" },
+        model.ChatSummary { id: "demo-bob", name: "Bob Example", kind: .Direct, last_activity: 1700000100, unread: 0, last_summary: "Thanks!" },
+        model.ChatSummary { id: "demo-news", name: "City News", kind: .Channel, last_activity: 1700000000, unread: 0, last_summary: "Headlines for today" },
+        model.ChatSummary { id: "demo-carol", name: "Carol Example", kind: .Direct, last_activity: 1699999900, unread: 1, favorite: true, last_summary: "Photo from the trip" },
+    ]
+    let messages: Vec<model.MessageRow> = [
+        model.MessageRow { id: "m1", chat: "demo-alice", from_me: false, sender_name: "Alice Example", text: "Hi! Are we still on for nine?", timestamp: 1700000200, status: .Read },
+        model.MessageRow { id: "m2", chat: "demo-alice", from_me: true, sender_name: "You", text: "Yes, see you then.", timestamp: 1700000300, status: .Read },
+    ]
+    State { chats: move chats, messages: move messages, selected: "demo-alice" }
+}
+
+fn theme_of(s: State) -> ui.Theme {
+    if s.theme is .Light { ui.Theme.light() } else { ui.Theme.dark() }
+}
+
+fn page_label(p: Page) -> str {
+    match p {
+        .Chats => "Chats"
+        .Calls => "Calls"
+        .Updates => "Updates"
+        .Communities => "Communities"
+        .Settings => "Settings"
+    }
+}
+
+fn filter_label(f: model.ChatFilter) -> str {
+    match f {
+        .All => "All"
+        .Unread => "Unread"
+        .Groups => "Groups"
+        .Favorites => "Favorites"
+    }
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let t = theme_of(s)
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(16.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD) })
+    let muted = v.style(ui.Style { color: .Some(t.muted) })
+    let selected_st = v.style(ui.Style { bg: .Some(t.surface), radius: 8.0 })
+    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
+        v.row("header", ui.Box { align: .Center }) { mut v =>
+            v.text("title", "ZapFast (PoC)", title)
+            v.space()
+            v.text("unread", "${model.total_unread(s.chats)} unread", muted)
+            v.button("theme", "Toggle theme", .ToggleTheme)
+        }
+        v.row("body", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+            // Navigation rail: 52pt column of pages, as in src/ui/rail.rs.
+            v.col("rail", ui.Box { w: .Fixed(52.0), gap: 8.0 }) { mut v =>
+                for p in [.Chats, .Calls, .Updates, .Communities, .Settings] {
+                    let label = page_label(p)
+                    if p is s.page { v.button_styled("rail-${label}", label, selected_st, .SelectPage(p)) }
+                    else { v.button("rail-${label}", label, .SelectPage(p)) }
+                }
+                v.space()
+                v.button("quit", "Quit", .Quit)
+            }
+            if s.page == .Chats {
+                // Chat list: filter chips + scrollable rows.
+                v.col("list", ui.Box { w: .Fixed(280.0), h: .Fill, gap: 8.0 }) { mut v =>
+                    v.row("filters", ui.Box { gap: 8.0 }) { mut v =>
+                        for f in [.All, .Unread, .Groups, .Favorites] {
+                            v.button("filter-${filter_label(f)}", filter_label(f), .SetFilter(f))
+                        }
+                    }
+                    v.scroll("chats", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
+                        for c in model.visible_chats(s.chats, s.filter) {
+                            let preview = if c.unread > 0 { "${c.unread} new · ${c.last_summary}" } else { c.last_summary }
+                            if c.id == s.selected {
+                                v.button_styled("chat-${c.id}", "${c.name} — ${preview}", selected_st, .SelectChat(c.id))
+                            } else {
+                                v.button("chat-${c.id}", "${c.name} — ${preview}", .SelectChat(c.id))
+                            }
+                        }
+                    }
+                }
+                // Conversation pane: messages + composer.
+                v.col("chat", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
+                    v.scroll("messages", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
+                        for m in model.messages_for(s.messages, s.selected) {
+                            let who = if m.from_me { "You" } else { m.sender_name }
+                            v.text("msg-${m.id}", "${who}: ${m.text}", muted)
+                        }
+                    }
+                    v.row("composer", ui.Box { gap: 8.0 }) { mut v =>
+                        v.field("draft", "Message", s.draft, ui.FieldSpec {}, draft_changed)
+                        v.button("send", "Send", .Send)
+                    }
+                }
+            } else {
+                v.text("placeholder", "${page_label(s.page)} — synthetic placeholder", muted)
+            }
+        }
+    }
+}
+
+fn draft_changed(move text: str) -> Msg { .DraftChanged(text) }
+
+fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .SelectPage(p) => s.page = p
+        .SelectChat(id) => s.selected = id
+        .SetFilter(f) => s.filter = f
+        .DraftChanged(text) => s.draft = text
+        .ToggleTheme => s.theme = if s.theme is .Dark { .Light } else { .Dark }
+        .Send => {
+            if !s.draft.is_empty() {
+                let chat = model.ChatSummary { id: s.selected }
+                let row = model.send_text(chat, s.draft, s.next_ts)
+                s.next_ts += 1
+                s.messages.push(row)
+                s.draft = ""
+            }
+        }
+        .Quit => cmds.quit()
+    }
+    move cmds
+}
+
+pub fn main() -> u8 needs { ui.WindowHost } {
+    ui.run("ZapFast (PoC)", 900.0, 560.0, fixture(), draw, on)
+}
