@@ -21,6 +21,7 @@ stage rust-build "cargo"
 stage c-smoke "cargo cc"
 stage c-smoke-asan "cargo clang"
 stage blood-version "blood"
+stage blood-fetch "blood git"
 stage blood-load "blood"
 stage blood-check "blood"
 stage blood-test "blood clang cargo"
@@ -48,6 +49,8 @@ run_c-smoke-asan() {
     ASAN_OPTIONS=detect_leaks=1 "$work/smoke-asan"
 }
 run_blood-version() { blood --version | tee /dev/stderr | grep -q "^blood $blood_version "; }
+# Verifies the packages against the hashes in package.lock.
+run_blood-fetch() { cd "$root/blood" && blood pkg fetch; }
 run_blood-load() { cd "$root/blood" && blood load .; }
 run_blood-check() { cd "$root/blood" && blood check; }
 run_blood-test() { cd "$root/blood" && blood test; }

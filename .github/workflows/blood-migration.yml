@@ -41,7 +41,7 @@ jobs:
           sudo unzip -q wgpu-linux-x86_64-release.zip 'include/*' 'lib/*' -d /usr/local && sudo ldconfig
           rm wgpu-linux-x86_64-release.zip
       - name: Validate
-        run: experiments/blood-migration/scripts/validate.sh rust-build blood-check blood-test blood-lint blood-build native-window
+        run: experiments/blood-migration/scripts/validate.sh rust-build blood-fetch blood-load blood-check blood-test blood-lint blood-build native-window
       - name: DEV shots
         if: always()
         run: |
