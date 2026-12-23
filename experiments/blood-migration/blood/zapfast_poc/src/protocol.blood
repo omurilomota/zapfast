@@ -22,10 +22,10 @@ pub enum ErrorCode {
 @std.Json(tag: "type", rename_all: "snake_case")
 pub enum Event {
     Ready
-    Snapshot { chats: Vec<model.Chat> }
-    ChatUpdated { chat: model.Chat }
-    Messages { chat: str, messages: Vec<model.Message> }
-    MessageUpdated { client_id: Option<str>, message: model.Message }
+    Snapshot { chats: Vec<zapfast_poc.model.Chat> }
+    ChatUpdated { chat: zapfast_poc.model.Chat }
+    Messages { chat: str, messages: Vec<zapfast_poc.model.Message> }
+    MessageUpdated { client_id: Option<str>, message: zapfast_poc.model.Message }
     Error { code: ErrorCode }
     Stopped
 }
