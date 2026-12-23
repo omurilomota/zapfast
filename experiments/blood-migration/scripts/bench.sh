@@ -49,4 +49,4 @@ window() { # label command...
   wait $app 2>/dev/null || true
 }
 window blood "$work/zapfast-bridge"
-[ -z "${ZAPFAST:-}" ] || window zapfast "$ZAPFAST" --demo
+[ -z "${ZAPFAST:-}" ] || window zapfast "$ZAPFAST" --demo --demo-size 980x620

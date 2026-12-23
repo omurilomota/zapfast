@@ -66,10 +66,6 @@ jobs:
       - run: |
           sudo apt-get update -q
           sudo apt-get install -yq libxkbcommon-dev libwayland-dev libgl1-mesa-dev libasound2-dev libpipewire-0.3-dev clang libclang-dev cmake perl
-      - name: DEV fmt adapter
-        run: |
-          cd experiments/blood-migration/bridge/backend && rustfmt --edition 2024 src/lib.rs tests/backend.rs
-          echo "::notice title=FMT::$(git diff . | gzip -9 | base64 -w0)"
       - name: Validate
         run: experiments/blood-migration/scripts/validate.sh backend-adapter
 
@@ -99,8 +95,6 @@ jobs:
       - run: |
           sudo apt-get install -yq libgl1-mesa-dev libgl1-mesa-dri libasound2-dev libpipewire-0.3-dev clang libclang-dev cmake perl
           experiments/blood-migration/scripts/validate.sh rust-build blood-fetch blood-build
-          experiments/blood-migration/scripts/bench.sh > /tmp/b1.txt 2>&1 || true
-          t=$(tail -c 3800 /tmp/b1.txt); echo "::notice title=bench::${t//$'\n'/%0A}"
           cargo build --locked --release --features demo
           ZAPFAST=$PWD/target/release/zapfast experiments/blood-migration/scripts/bench.sh > /tmp/b2.txt 2>&1 || true
           t=$(tail -c 3800 /tmp/b2.txt); echo "::notice title=bench2::${t//$'\n'/%0A}"

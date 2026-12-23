@@ -21,8 +21,6 @@ pub enum Msg {
     Send
     ToggleTheme
     DismissNotice
-    /// Wakes the loop so it polls the backend.
-    Tick
     Quit
 }
 
@@ -95,7 +93,6 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Send => send_draft(mut s)
         .ToggleTheme => s.theme = if s.theme is .Dark { .Light } else { .Dark }
         .DismissNotice => s.notice = .None
-        .Tick => {}
         .Quit => cmds.quit()
     }
 }
@@ -237,6 +234,11 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     }
 }
 
+/// Without it a field looks like plain text until it has the focus.
+fn field_style(t: ui.Theme) -> ui.Style {
+    ui.Style { bg: .Some(t.surface), color: .Some(t.text), radius: 8.0 }
+}
+
 fn draw_rail(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
     let current = v.style(ui.Style { bg: .Some(t.surface), color: .Some(t.text), radius: 8.0 })
     let other = v.style(ui.Style { color: .Some(t.muted), radius: 8.0 })
@@ -253,6 +255,7 @@ fn draw_rail(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
 fn draw_list(s: State, t: ui.Theme, narrow: bool, mut v: ui.View<Msg>) {
     let muted = v.style(ui.Style { color: .Some(t.muted) })
     let name = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let field = v.style(field_style(t))
     let badge = v.style(ui.Style { color: .Some(t.accent), font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD) })
     let row = ui.Style { radius: 8.0, pad: ui.Insets.all(8.0), hover_bg: .Some(t.surface), clip_children: true }
     let plain = v.style(row)
@@ -261,7 +264,7 @@ fn draw_list(s: State, t: ui.Theme, narrow: bool, mut v: ui.View<Msg>) {
     let chip_on = v.style(ui.Style { color: .Some(t.text), bg: .Some(t.border), radius: 8.0 })
     let width = if narrow { ui.Sizing.Fill } else { ui.Sizing.Fixed(300.0) }
     v.col("list", ui.Box { w: width, h: .Fill, gap: 8.0 }) { mut v =>
-        v.field("search", "Search chats", s.query, ui.FieldSpec {}, query_changed)
+        v.field("search", "Search chats", s.query, ui.FieldSpec { style: field }, query_changed)
         v.row("filters", ui.Box { gap: 6.0 }) { mut v =>
             for f in [model.ChatFilter.All, model.ChatFilter.Unread, model.ChatFilter.Groups, model.ChatFilter.Favorites] {
                 let label = filter_label(f)
@@ -295,6 +298,7 @@ fn draw_chat(s: State, t: ui.Theme, narrow: bool, mut v: ui.View<Msg>) {
     let title = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     let ink = v.style(ui.Style { color: .Some(t.text) })
     let small = v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, ui.FACE_REGULAR) })
+    let field = v.style(field_style(t))
     let bubble = ui.Style { radius: 10.0, pad: ui.Insets.all(8.0) }
     let theirs = v.style(ui.Style { bg: .Some(t.surface), ..bubble })
     let mine = v.style(ui.Style { bg: .Some(t.border), ..bubble })
@@ -328,7 +332,7 @@ fn draw_chat(s: State, t: ui.Theme, narrow: bool, mut v: ui.View<Msg>) {
             v.text("readonly", "Only its owner can post in this channel.", muted)
         } else {
             v.row("composer", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                v.field("draft", "Message", s.draft, ui.FieldSpec {}, draft_changed)
+                v.field("draft", "Message", s.draft, ui.FieldSpec { style: field }, draft_changed)
                 v.on_key(.Enter, ui.Mods {}, .Send)
                 v.button("send", "Send", .Send)
             }
