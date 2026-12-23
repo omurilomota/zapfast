@@ -72,7 +72,7 @@ def verdict(rust, other):
 
 
 def main():
-    folder = Path(sys.argv[1])
+    folder = Path(__file__).resolve().parent.parent / "target" / "results"
     passes, medians, tails, values, sums = load(folder)
     names = list(dict.fromkeys(name for name, _ in medians))
     shared = [n for n in names if all((n, language) in medians for language in LANGUAGES)]

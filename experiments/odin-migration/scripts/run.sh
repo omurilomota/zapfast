@@ -233,7 +233,7 @@ run_window() {
   measure_window odin
 }
 
-run_compare() { python3 "$root/scripts/compare.py" "$results" | tee "$results/report.md"; }
+run_compare() { python3 "$root/scripts/compare.py" | tee "$results/report.md"; }
 
 [[ $# -gt 0 ]] || set -- build test bench window compare
 for stage in "$@"; do
