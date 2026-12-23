@@ -18,14 +18,17 @@ permissions:
   contents: read
 
 jobs:
-  toolchain:
+  validate:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
+      - uses: actions/checkout@v7
       - name: Install Blood 0.0.19 and verify its checksum
         run: |
           curl -fsSLO https://github.com/anomalyco/blood/releases/download/v0.0.19/blood-0.0.19-linux-x86_64.tar.gz
           echo "1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8  blood-0.0.19-linux-x86_64.tar.gz" | sha256sum -c
           mkdir -p "$HOME/blood" && tar xzf blood-0.0.19-linux-x86_64.tar.gz -C "$HOME/blood"
-          find "$HOME/blood" -maxdepth 3 | head -40
-          "$(find "$HOME/blood" -name blood -type f | head -1)" --version
+          rm blood-0.0.19-linux-x86_64.tar.gz
+          dirname "$(find "$HOME/blood" -name blood -type f | head -1)" >> "$GITHUB_PATH"
+      - name: Validate
+        run: experiments/blood-migration/scripts/validate.sh
