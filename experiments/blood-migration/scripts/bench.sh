@@ -11,9 +11,7 @@ work=${ZFB_WORK:-$root/target/validate}
 
 echo "machine: $(nproc) x $(sed -n 's/^model name\s*: //p' /proc/cpuinfo | head -1), $(uname -r)"
 (cd "$root/bridge/rust" && cargo run --locked --release --quiet --example bench)
-(cd "$work/ws" && blood build zapfast_bridge.bench.main -o "$work/bench" >"$work/bench-build.log" 2>&1) ||
-  { cat "$work/bench-build.log"; exit 1; }
-"$work/bench"
+"$work/zapfast-bench"
 
 command -v Xvfb >/dev/null && command -v xdotool >/dev/null || { echo "window: NOT RUN, needs Xvfb and xdotool"; exit 2; }
 Xvfb :98 -screen 0 1100x720x24 -nolisten tcp >"$work/bench-xvfb.log" 2>&1 &

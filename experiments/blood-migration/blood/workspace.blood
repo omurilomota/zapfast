@@ -1,1 +1,1 @@
-Workspace { members: ["zapfast_poc", "zapfast_bridge"] }
+Workspace { members: ["zapfast_poc", "zapfast_bridge", "zapfast_bench"] }

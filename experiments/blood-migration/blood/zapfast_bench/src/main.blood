@@ -1,6 +1,6 @@
 /// Timings that `bridge/rust/examples/bench.rs` repeats in Rust: the same
 /// worker, payloads and algorithm. One line each: samples, median, p95, p99.
-namespace zapfast_bridge.bench
+namespace zapfast_bench
 
 fn report(name: str, per: u64, move took: Vec<u64>) needs { std.sys.Stdio } {
     took.sort()
@@ -8,7 +8,7 @@ fn report(name: str, per: u64, move took: Vec<u64>) needs { std.sys.Stdio } {
     let median = took[(n * 50 + 99) / 100 - 1]
     let p95 = took[(n * 95 + 99) / 100 - 1]
     let p99 = took[(n * 99 + 99) / 100 - 1]
-    std.sys.Stdio.println("blood $name samples=$n median_ns=${median / per} p95_ns=${p95 / per} p99_ns=${p99 / per}")
+    std.sys.Stdio.write_out("blood $name samples=$n median_ns=${median / per} p95_ns=${p95 / per} p99_ns=${p99 / per}\n") ?? ()
 }
 
 /// Sends `refresh` and spins until its decoded answer is here.
@@ -67,8 +67,8 @@ fn run() needs { zapfast_bridge.Zfb, std.sys.Stdio } fails { zapfast_bridge.Brid
     let decoded: Vec<u64> = []
     for _ in 0..500u64 {
         let from = std.perf.now_ns()
-        let envelope = try { .Some(zapfast_poc.protocol.decode_event(json)?) } catch {
-            zapfast_poc.protocol.DecodeError.Malformed => Option<zapfast_poc.protocol.EventEnvelope>.None
+        let envelope: Option<zapfast_poc.protocol.EventEnvelope> = try { .Some(zapfast_poc.protocol.decode_event(json)?) } catch {
+            zapfast_poc.protocol.DecodeError.Malformed => .None
             zapfast_poc.protocol.DecodeError.OtherVersion => .None
         }
         decoded.push(std.perf.now_ns() - from)

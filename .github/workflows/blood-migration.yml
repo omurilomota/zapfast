@@ -35,7 +35,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends libwayland-dev libfreetype-dev libharfbuzz-dev \
             libfontconfig-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-x11-dev mesa-vulkan-drivers \
-            xvfb xdotool imagemagick fonts-dejavu-core clang-19
+            xvfb xdotool imagemagick fonts-dejavu-core clang-19 libclang-rt-19-dev
           echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
           curl -fsSLO https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip
           echo "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a  wgpu-linux-x86_64-release.zip" | sha256sum -c
@@ -47,7 +47,7 @@ jobs:
         if: always()
         run: |
           cd experiments/blood-migration/target/validate
-          (cat native/app.log; ldd zapfast-bridge | head -40) > /tmp/d.txt 2>&1
+          (tail -n 5 blood-test.log blood-check.log blood-load.log blood-lint.log) > /tmp/d.txt 2>&1
           t=$(tail -c 3500 /tmp/d.txt); echo "::notice title=diag::${t//$'\n'/%0A}"
           for n in 1-open 2-sent; do
             convert native/$n.png -quality 55 /tmp/$n.webp
@@ -90,7 +90,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends libwayland-dev libfreetype-dev libharfbuzz-dev \
             libfontconfig-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-x11-dev mesa-vulkan-drivers \
-            xvfb xdotool imagemagick fonts-dejavu-core clang-19
+            xvfb xdotool imagemagick fonts-dejavu-core clang-19 libclang-rt-19-dev
           echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
           curl -fsSLO https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip
           echo "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a  wgpu-linux-x86_64-release.zip" | sha256sum -c

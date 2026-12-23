@@ -62,7 +62,7 @@ run_blood-version() { blood --version | tee /dev/stderr | grep -q "^blood $blood
 run_blood-fetch() { cd "$root/blood" && blood pkg fetch; }
 run_blood-load() { cd "$root/blood" && blood load .; }
 run_blood-check() { cd "$root/blood" && blood check; }
-run_blood-lint() { cd "$root/blood" && blood lint zapfast_poc && blood lint zapfast_bridge; }
+run_blood-lint() { cd "$root/blood" && blood lint zapfast_poc && blood lint zapfast_bridge && blood lint zapfast_bench; }
 
 # Blood 0.0.19 cannot compile `ui`'s Linux window when `ui` is a fetched
 # dependency (anomalyco/blood#229). It can when `ui` is a workspace member, as
@@ -70,9 +70,9 @@ run_blood-lint() { cd "$root/blood" && blood lint zapfast_poc && blood lint zapf
 # workspace holding the packages that `blood pkg fetch` verified, without their own
 # tests, which need further packages and are not ours to run.
 workspace() {
-  rm -rf "$work/ws" && mkdir -p "$work/ws" && cp -r "$root/blood/zapfast_poc" "$root/blood/zapfast_bridge" "$work/ws" || return 1
+  rm -rf "$work/ws" && mkdir -p "$work/ws" && cp -r "$root"/blood/zapfast_* "$work/ws" || return 1
   sed -i 's/, source: \.Blood//; s/, allow_callbacks: \[[^]]*\]//' "$work/ws"/zapfast_*/package.blood
-  local hash path members='"zapfast_poc", "zapfast_bridge"'
+  local hash path members='"zapfast_poc", "zapfast_bridge", "zapfast_bench"'
   while read -r hash path; do
     mkdir -p "$work/ws/$path" && cp -r "$root/blood/.blood/pkgs/$hash/." "$work/ws/$path" || return 1
     members+=", \"$path\""
@@ -88,7 +88,8 @@ run_blood-build() {
   workspace &&
     blood build zapfast_poc.main -o "$work/zapfast-poc" &&
     blood build zapfast_bridge.main -o "$work/zapfast-bridge" &&
-    ls -l "$work/zapfast-poc" "$work/zapfast-bridge"
+    blood build zapfast_bench.main -o "$work/zapfast-bench" &&
+    ls -l "$work"/zapfast-*
 }
 
 # Opens the real window on a virtual display and uses it with real input. It
@@ -158,7 +159,7 @@ annotate() { # title file
 }
 
 # What the tools said they counted, so "passed" is not taken on trust.
-evidence() { grep -hE '^(test result: ok\. [1-9]|listed=|ok: )|^exit status' "$1" | sed 's/; [0-9]* ignored.*//' | paste -sd'|' | cut -c1-240; }
+evidence() { grep -hE '^(test result: ok\. [1-9]|.*passed=|exit status)' "$1" | sed 's/; [0-9]* ignored.*//' | paste -sd'|' | cut -c1-240; }
 
 if [ "${1:-}" = --list ]; then printf '%s\n' "${names[@]}"; exit 0; fi
 for asked in "$@"; do
